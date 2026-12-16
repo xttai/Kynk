@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "kynk-windows"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rustinput-adb",
  "rustinput-clipboard",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-adb"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rustinput-device",
  "tokio",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-clipboard"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "getrandom 0.3.4",
  "rustinput-adb",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-config"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-connection"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "getrandom 0.3.4",
  "rustinput-adb",
@@ -2358,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rustinput-adb",
  "rustinput-config",
@@ -2372,21 +2372,21 @@ dependencies = [
 
 [[package]]
 name = "rustinput-device"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rustinput-input"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rustinput-logging"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "rustinput-protocol"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "crc32c",
 ]

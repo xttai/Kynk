@@ -1,4 +1,4 @@
-# Kynk 0.3.3
+# Kynk 0.3.4
 
 **Kynk — Cross-platform keyboard & mouse sharing**
 
@@ -10,7 +10,7 @@ Kynk 取自 Keyboard + Link，用于 Windows 与 Android 之间的键鼠共享�
 
 新用户默认跟随 Windows 显示语言。中文系统使用简体中文，其他系统使用英文。可在「设置 → 常规 → 显示语言」选择跟随 Windows、简体中文或 English。主界面、系统托盘菜单与控制条使用相同的语言设置。
 
-[下载 Windows x64 安装包](https://github.com/xttai/Kynk/releases/download/v0.3.3/Kynk-0.3.3-windows-x64-setup.exe) · [English](README.md) · [查看发布说明](https://github.com/xttai/Kynk/releases/tag/v0.3.3)
+[下载 Windows x64 安装包](https://github.com/xttai/Kynk/releases/download/v0.3.4/Kynk-0.3.4-windows-x64-setup.exe) · [English](README.md) · [查看发布说明](https://github.com/xttai/Kynk/releases/tag/v0.3.4)
 
 支持 Windows 11 x64 和 Android 11 及以上版本，手机还需支持 UHID 并允许 ADB 调试。
 
@@ -18,9 +18,9 @@ Kynk 取自 Keyboard + Link，用于 Windows 与 Android 之间的键鼠共享�
 
 在「设备管理」点击「停止 ADB」可暂停本次运行的设备检测和无线重连。请先停止控制并关闭双向复制粘贴。此操作会断开其他工具共用的 Kynk 内置 ADB 会话，其他目录启动的 ADB 不会被关闭。「启动 ADB」或重新打开软件可恢复检测。
 
-覆盖更新前请从托盘退出旧版。0.3.3 卸载时会自动退出当前安装的 Kynk，释放内置 ADB。默认保留用户配置和缓存。勾选「同时删除用户配置和缓存」会清空当前用户的 Kynk 设置和 WebView 数据，不影响系统 ADB 密钥或手机。静默卸载默认保留配置。
+覆盖更新前请从托盘退出旧版。0.3.4 卸载时会自动退出当前安装的 Kynk，释放内置 ADB。默认保留用户配置和缓存。勾选「同时删除用户配置和缓存」会清空当前用户的 Kynk 设置和 WebView 数据，不影响系统 ADB 密钥或手机。静默卸载默认保留配置。
 
-在 Windows 11 x64 上运行 `Kynk-0.3.3-windows-x64-setup.exe`。安装到当前用户的 `%LOCALAPPDATA%\Programs\Kynk`，桌面和开始菜单均有快捷方式。需要 Microsoft Edge WebView2 运行时。安装包包含 ADB、配套 DLL、第三方声明及 Android Server，无需另装手机应用。卸载请使用 Windows「设置 → 应用 → 已安装的应用」。
+在 Windows 11 x64 上运行 `Kynk-0.3.4-windows-x64-setup.exe`。安装到当前用户的 `%LOCALAPPDATA%\Programs\Kynk`，桌面和开始菜单均有快捷方式。需要 Microsoft Edge WebView2 运行时。安装包包含 ADB、配套 DLL、第三方声明及 Android Server，无需另装手机应用。卸载请使用 Windows「设置 → 应用 → 已安装的应用」。
 
 新安装不再自动导入 RustInput 的旧配置。
 
@@ -30,7 +30,9 @@ Kynk 取自 Keyboard + Link，用于 Windows 与 Android 之间的键鼠共享�
 
 在「设置 → 常规 → 启动与托盘」打开「开机自启动」，当前用户下次登录 Windows 时 Kynk 会自动启动到托盘。默认关闭，不需要管理员权限。点击桌面快捷方式可以唤回窗口。自启动和关闭窗口时保留在托盘可以分别设置。若 Windows 在任务管理器中禁用了该启动项，请在系统「启动应用」中检查。
 
-保持手机解锁，在控制台确认 USB 或无线目标。单台设备自动显示，多台时先在设备管理中选择。点击「开始控制」或使用全局快捷键 Ctrl + Alt + F9，等待独立控制窗口出现。再次按同一组合键返回 Windows，也可切换窗口释放控制。系统快捷键可能由本机处理。中文输入依赖手机的实体键盘布局和输入法。
+升级会保留已保存的快捷键。如需只修改切换键，在「设置 → 快捷键」中将「切换控制权」设为 Ctrl + Alt + S 并保存。
+
+保持手机解锁，在控制台确认 USB 或无线目标。单台设备自动显示，多台时先在设备管理中选择。点击「开始控制」或使用全局快捷键 Ctrl + Alt + S，等待独立控制窗口出现。再次按同一组合键返回 Windows，也可切换窗口释放控制。系统快捷键可能由本机处理。中文输入依赖手机的实体键盘布局和输入法。
 
 「设置 → 控制」中默认关闭实验性快速切换，默认开启切入时唤醒屏幕。开启快速切换时仅预连一次，输入通道断开后等待手动切入。对已选择的在线设备（含上次无线连接自动恢复的设备），Kynk 会通过已授权 ADB 预先启动 Server 和虚拟实体键鼠。仅在主动切入且控制条拥有焦点时传送输入。首次准备需稍等，后续复用同一连接。切回电脑时释放所有按键。待机连接可能增加耗电、影响手机软键盘显示，关闭快速切换后按需连接。唤醒只尝试点亮屏幕，不解锁，深度睡眠或无线网络断开时可能不可用。
 

@@ -140,7 +140,10 @@ impl Default for Shortcuts {
             back: Chord { mods: 0, vk: 114 },
             home: Chord { mods: 0, vk: 113 },
             recent: Chord { mods: 0, vk: 112 },
-            device: Chord { mods: 3, vk: 120 },
+            device: Chord {
+                mods: 3,
+                vk: u16::from(b'S'),
+            },
         }
     }
 }
@@ -210,4 +213,18 @@ fn migrate_experiment_once() {
     s.shortcuts.back.vk = 116;
     s.save(&p).unwrap();
     assert_eq!(Settings::load(&p).unwrap(), s);
+}
+
+#[test]
+fn default_switch_and_saved_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut cfg = Settings::load(&path).unwrap();
+    assert_eq!(cfg.shortcuts.device, Chord { mods: 3, vk: 83 });
+    cfg.shortcuts.device.vk = 120;
+    cfg.save(&path).unwrap();
+    assert_eq!(
+        Settings::load(&path).unwrap().shortcuts.device,
+        cfg.shortcuts.device
+    );
 }

@@ -9,7 +9,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    defaultConfig { minSdk = 30; targetSdk = 34; versionCode = 9; versionName = "0.3.3" }
+    defaultConfig { minSdk = 30; targetSdk = 34; versionCode = 10; versionName = "0.3.4" }
 }
 dependencies {
     implementation(project(":wire"))
