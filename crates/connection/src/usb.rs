@@ -48,8 +48,18 @@ pub async fn run(
     exe: &Path,
     transport: u64,
     apk: &Path,
-    mut queue: Receiver<Report>,
+    queue: Receiver<Report>,
     ready: impl FnOnce(),
+) -> io::Result<()> {
+    run_measured(exe, transport, apk, queue, ready, |_| {}).await
+}
+pub async fn run_measured(
+    exe: &Path,
+    transport: u64,
+    apk: &Path,
+    queue: Receiver<Report>,
+    ready: impl FnOnce(),
+    observe: impl FnMut(Duration),
 ) -> io::Result<()> {
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| io::Error::other("随机数生成失败"))?;
@@ -59,38 +69,125 @@ pub async fn run(
         .collect::<String>();
     let id = u64::from_be_bytes(random[..8].try_into().unwrap());
     let auth = token.clone();
-    rustinput_adb::tunnel::with_server(exe,transport,apk,&token,move |port| async move {
-        let socket=TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await?;
+    rustinput_adb::tunnel::with_server(exe, transport, apk, &token, move |port| async move {
+        let socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         socket.set_nodelay(true)?;
-        let mut stream=Stream{socket,id,seq:0};
+        let mut stream = Stream { socket, id, seq: 0 };
         stream.socket.write_all(auth.as_bytes()).await?;
-        timeout(Duration::from_secs(3),stream.ping()).await??;
+        timeout(Duration::from_secs(3), stream.ping()).await??;
         tokio::time::sleep(Duration::from_millis(450)).await;
         ready();
-        let mut tick=interval(Duration::from_millis(650));
-        tick.tick().await;
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop{
-            let msg=tokio::select!{ _=tick.tick()=>{timeout(Duration::from_millis(900),stream.ping()).await??;continue;},r=queue.recv()=>r};
-            if let Some(Report::Activate(wake,ack))=msg {
-                if !ack.is_closed(){
-                    if wake {timeout(Duration::from_millis(300),stream.send(7,&[])).await??;}
-                    timeout(Duration::from_millis(900),stream.ping()).await??;
-                    let _=ack.send(());
+        pump(stream, queue, observe).await
+    })
+    .await
+}
+
+// Keep exactly one heartbeat outstanding. A partial reply must survive a queue wakeup.
+async fn pump(
+    mut stream: Stream,
+    mut queue: Receiver<Report>,
+    mut observe: impl FnMut(Duration),
+) -> io::Result<()> {
+    use tokio::time::{Instant, MissedTickBehavior, timeout_at};
+    let mut tick = interval(Duration::from_millis(650));
+    tick.tick().await;
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut pending = None;
+    let mut reply = [0; 32];
+    let mut used = 0;
+    let mut next = None;
+    loop {
+        let deadline = pending.map_or_else(Instant::now, |(_, start): (u64, Instant)| {
+            start + Duration::from_millis(900)
+        });
+        let mut msg = tokio::select! {
+            biased;
+            read=timeout_at(deadline,stream.socket.read(&mut reply[used..])), if pending.is_some()=>{
+                let n=read??;
+                if n==0{return Err(io::ErrorKind::UnexpectedEof.into())}
+                used+=n;
+                if used==reply.len(){
+                    let (seq,start)=pending.take().unwrap();
+                    if parse(&reply,stream.id,seq)!=Ok(Kind::Pong){return Err(io::ErrorKind::InvalidData.into())}
+                    observe(start.elapsed());
+                    used=0;
                 }
                 continue;
+            },
+            _=tick.tick(), if pending.is_none() && next.is_none()=>{
+                let start=Instant::now();
+                timeout(Duration::from_millis(300),stream.send(1,&[])).await??;
+                pending=Some((stream.seq,start));
+                continue;
+            },
+            _=std::future::ready(()), if next.is_some() && !(pending.is_some() && matches!(next,Some(Report::Activate(..))))=>next.take(),
+            item=queue.recv(), if next.is_none()=>item
+        };
+        if let Some(Report::Activate(wake, ack)) = msg {
+            if ack.is_closed() {
+                continue;
             }
-            let (kind,buf):(u8,&[u8])=match &msg{
-                Some(Report::Mouse(b))=>(3,b),
-                Some(Report::Keyboard(b))=>(4,b),
-                Some(Report::Navigation(b))=>(6,b),
-                Some(Report::Wake)=>(7,&[]),
-                Some(Report::Release)=>(8,&[]),
-                Some(Report::Stop)|None=>(5,&[]),
-                Some(Report::Activate(..))=>unreachable!()
-            };
-            timeout(Duration::from_millis(300),stream.send(kind,buf)).await??;
-            if kind==5{return Ok(());}
+            if pending.is_some() {
+                next = Some(Report::Activate(wake, ack));
+                continue;
+            }
+            if wake {
+                timeout(Duration::from_millis(300), stream.send(7, &[])).await??;
+            }
+            let start = Instant::now();
+            timeout(Duration::from_millis(900), stream.ping()).await??;
+            observe(start.elapsed());
+            let _ = ack.send(());
+            continue;
         }
-    }).await
+        if let Some(Report::Mouse(ref mut data)) = msg {
+            // Never delay an event to form a batch. Only drain an existing backlog.
+            for _ in 0..31 {
+                let Ok(item) = queue.try_recv() else { break };
+                if let Report::Mouse(other) = &item {
+                    if merge_motion(data, other) {
+                        continue;
+                    }
+                }
+                next = Some(item);
+                break;
+            }
+        }
+        let (kind, buf): (u8, &[u8]) = match &msg {
+            Some(Report::Mouse(b)) => (3, b),
+            Some(Report::Keyboard(b)) => (4, b),
+            Some(Report::Navigation(b)) => (6, b),
+            Some(Report::Wake) => (7, &[]),
+            Some(Report::Release) => (8, &[]),
+            Some(Report::Stop) | None => (5, &[]),
+            Some(Report::Activate(..)) => unreachable!(),
+        };
+        timeout(Duration::from_millis(300), stream.send(kind, buf)).await??;
+        if kind == 5 {
+            return Ok(());
+        }
+    }
 }
+
+fn merge_motion(a: &mut [u8; 7], b: &[u8; 7]) -> bool {
+    if a[0] != b[0] || a[5..] != [0, 0] || b[5..] != [0, 0] {
+        return false;
+    }
+    let mut merged = *a;
+    for i in [1, 3] {
+        let x = i16::from_le_bytes([a[i], a[i + 1]]);
+        let y = i16::from_le_bytes([b[i], b[i + 1]]);
+        if (x < 0 && y > 0) || (x > 0 && y < 0) {
+            return false;
+        }
+        let Some(sum) = x.checked_add(y) else {
+            return false;
+        };
+        merged[i..i + 2].copy_from_slice(&sum.to_le_bytes());
+    }
+    *a = merged;
+    true
+}
+
+#[cfg(test)]
+mod tests;

@@ -23,6 +23,10 @@ pub struct Settings {
     pub english: Option<bool>,
     #[serde(default, rename = "experimental_quick_switch", alias = "quick_switch")]
     pub quick_switch: bool,
+    #[serde(default)]
+    pub developer: bool,
+    #[serde(default)]
+    pub root_wifi: bool,
     #[serde(default = "enabled")]
     pub wake_screen: bool,
     #[serde(default = "enabled")]
@@ -45,6 +49,8 @@ impl Default for Settings {
             schema: 1,
             english: None,
             quick_switch: false,
+            developer: false,
+            root_wifi: false,
             wake_screen: true,
             close_to_tray: true,
             auto_reconnect: true,

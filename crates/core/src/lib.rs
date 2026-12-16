@@ -6,6 +6,13 @@ pub struct Preferences {
     path: PathBuf,
     settings: Mutex<Settings>,
 }
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct InputOptions {
+    pub developer: bool,
+    pub quick: bool,
+    pub wake: bool,
+    pub root_wifi: bool,
+}
 impl Preferences {
     pub fn language(&self, change: Option<Option<bool>>) -> io::Result<Option<bool>> {
         let mut current = self
@@ -20,19 +27,26 @@ impl Preferences {
         }
         Ok(current.english)
     }
-    pub fn input_options(&self, change: Option<(bool, bool)>) -> io::Result<(bool, bool)> {
+    pub fn input_options(&self, change: Option<InputOptions>) -> io::Result<InputOptions> {
         let mut current = self
             .settings
             .lock()
             .map_err(|_| io::Error::other("settings unavailable"))?;
-        if let Some((quick, wake)) = change {
+        if let Some(options) = change {
             let mut next = current.clone();
-            next.quick_switch = quick;
-            next.wake_screen = wake;
+            next.developer = options.developer;
+            next.quick_switch = options.developer && options.quick;
+            next.root_wifi = options.developer && options.root_wifi;
+            next.wake_screen = options.wake;
             next.save(&self.path)?;
             *current = next;
         }
-        Ok((current.quick_switch, current.wake_screen))
+        Ok(InputOptions {
+            developer: current.developer,
+            quick: current.developer && current.quick_switch,
+            wake: current.wake_screen,
+            root_wifi: current.developer && current.root_wifi,
+        })
     }
     pub fn last_wireless(&self) -> Option<rustinput_config::WirelessTarget> {
         self.settings.lock().unwrap().last_wireless.clone()

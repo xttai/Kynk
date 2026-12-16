@@ -72,3 +72,38 @@ fn shortcut_round_trip_and_rollback() {
     assert_eq!(prefs.shortcuts(), keys);
     assert_eq!(Preferences::open(path).unwrap().shortcuts(), keys);
 }
+
+#[test]
+fn experiments_require_developer_mode_and_disable_together() {
+    use rustinput_core::InputOptions;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let prefs = Preferences::open(path.clone()).unwrap();
+    let defaults = prefs.input_options(None).unwrap();
+    assert!(!defaults.root_wifi && !defaults.developer && !defaults.quick);
+    let both = InputOptions {
+        developer: true,
+        quick: true,
+        root_wifi: true,
+        wake: false,
+    };
+    prefs.input_options(Some(both)).unwrap();
+    let reopened = Preferences::open(path.clone()).unwrap();
+    assert_eq!(reopened.input_options(None).unwrap(), both);
+    reopened
+        .input_options(Some(InputOptions {
+            developer: false,
+            ..both
+        }))
+        .unwrap();
+    assert_eq!(
+        Preferences::open(path)
+            .unwrap()
+            .input_options(None)
+            .unwrap(),
+        InputOptions {
+            wake: false,
+            ..defaults
+        }
+    );
+}

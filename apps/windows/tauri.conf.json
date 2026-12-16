@@ -1,6 +1,6 @@
 {
   "productName":"Kynk",
-  "version":"0.3.4",
+  "version":"0.3.6",
   "identifier":"dev.kynk.desktop",
   "build":{"frontendDist":"ui/dist","beforeBuildCommand":"npm --prefix ui run build"},
   "app":{

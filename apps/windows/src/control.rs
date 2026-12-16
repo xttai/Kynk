@@ -11,6 +11,7 @@ use std::{
 };
 
 pub struct Control {
+    pub wifi_state: Mutex<Option<&'static str>>,
     pub last_return: Mutex<Option<std::time::Instant>>,
     pub root: PathBuf,
     pub settings: PathBuf,
@@ -35,8 +36,28 @@ impl Control {
 }
 
 #[tauri::command]
-pub fn control_status(control: tauri::State<Control>) -> (bool, Option<String>) {
-    (control.busy(), control.message.lock().unwrap().take())
+pub fn control_status(
+    control: tauri::State<Control>,
+    link: tauri::State<crate::link::Link>,
+) -> (
+    bool,
+    Option<String>,
+    Option<(String, f64)>,
+    Option<&'static str>,
+) {
+    let rtt = link
+        .rtt
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(_, at, _)| at.elapsed().as_millis() < 1500)
+        .map(|(key, _, ms)| (key.clone(), *ms));
+    (
+        control.busy(),
+        control.message.lock().unwrap().take(),
+        rtt,
+        *control.wifi_state.lock().unwrap(),
+    )
 }
 #[tauri::command]
 pub fn stop_control(control: tauri::State<Control>) {
@@ -82,6 +103,7 @@ pub fn launch(app: AppHandle, requested: Option<String>) {
         {
             state.notice(e);
         }
+        *state.wifi_state.lock().unwrap() = None;
         state.running.store(false, Ordering::Release);
         app.state::<crate::link::Link>().notify.notify_one();
     });
@@ -126,11 +148,44 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
     let tx = crate::link::activate(app, &key).await?;
     let cancel = control.cancel.clone();
     let monitor = monitor.inner().clone();
-    let wake = app
+    let options = app
         .state::<Preferences>()
         .input_options(None)
-        .map_err(|e| e.to_string())?
-        .1;
+        .map_err(|e| e.to_string())?;
+    let wake = options.wake;
+    let (entered, entry) = tokio::sync::oneshot::channel();
+    let (end, stop) = tokio::sync::oneshot::channel();
+    let mut entered = Some(entered);
+    let power = if options.root_wifi && target.transport == Transport::Wireless {
+        let id = target.transport_id.unwrap();
+        let handle = app.clone();
+        Some(tauri::async_runtime::spawn(async move {
+            if entry.await.is_err() {
+                return;
+            }
+            let control = handle.state::<Control>();
+            let Ok(adb) = rustinput_adb::locate(&control.root, &control.settings) else {
+                return;
+            };
+            *control.wifi_state.lock().unwrap() = Some("正在检查 Root 权限");
+            if rustinput_adb::power::hold(&adb, id, stop, |mode| {
+                *control.wifi_state.lock().unwrap() = Some(match mode {
+                    rustinput_adb::power::Power::Active => "Wi-Fi 省电已临时关闭",
+                    rustinput_adb::power::Power::AlreadyOff => "Wi-Fi 省电原本已关闭",
+                });
+            })
+            .await
+            .is_err()
+            {
+                *control.wifi_state.lock().unwrap() = Some("无线低延迟模式不可用");
+                control.notice(
+                    "无线低延迟模式不可用或已中断，请检查 Root 授权和 Wi-Fi 省电状态。".into(),
+                );
+            }
+        }))
+    } else {
+        None
+    };
     let keys = app.state::<Preferences>().shortcuts();
     let hint = crate::hotkeys::label(keys.device);
     let handle = app.clone();
@@ -153,6 +208,13 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
                 active && !live.is_closed() && !cancel.load(Ordering::Acquire)
             },
             |event| {
+                if matches!(&event, Event::Entered)
+                    && !handle.state::<Control>().cancel.load(Ordering::Acquire)
+                {
+                    if let Some(signal) = entered.take() {
+                        let _ = signal.send(());
+                    }
+                }
                 tx.try_send(match event {
                     Event::Entered
                         if wake && !handle.state::<Control>().cancel.load(Ordering::Acquire) =>
@@ -175,7 +237,12 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
     })
     .await;
     // FIFO release follows all accepted reports, even on focus loss or queue saturation.
-    if tx.send(Report::Release).await.is_err() {
+    drop(end);
+    let released = tx.send(Report::Release).await;
+    if let Some(worker) = power {
+        let _ = worker.await;
+    }
+    if released.is_err() {
         return Err("设备连接已断开".into());
     }
     result

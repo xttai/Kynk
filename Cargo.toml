@@ -6,7 +6,7 @@ members = ["apps/windows","crates/*"]
 authors = ["xuan_"]
 license = "MIT"
 edition = "2024"
-version = "0.3.4"
+version = "0.3.6"
 
 [profile.dev]
 debug = 0

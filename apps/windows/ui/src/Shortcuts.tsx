@@ -31,6 +31,7 @@ export function Shortcuts({state,onSaved,busy}:{state:KeyState,onSaved:(state:Ke
   }
   return <>
     <h3>{t("键盘快捷键")}</h3>
+    <p>{t("控制时，Win + D 返回安卓主页，Alt + Tab 切换安卓应用。")}</p>
     {!state[1]&&<p role="alert">{t("当前全局快捷键未注册，请更换组合并保存。")}</p>}
     <section>
       {actions.map(([id,title])=>{
