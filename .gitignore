@@ -1,0 +1,39 @@
+# Rust build output and local runtime data
+/target/
+/data/
+
+# Local snapshots of third-party research sources. These are not part of
+# RustInputShare and must not be committed or shipped.
+/.research/
+
+# Local tooling and editor state
+/.vs/
+/.vscode/
+/.idea/
+*.user
+*.suo
+
+/.tools/
+node_modules/
+dist/
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+apps/windows/gen/
+.kotlin/
+
+# Machine-specific settings and signing material
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.log
+adbkey*
+settings.json
+adb-path.txt
+*.apk
+*.exe
+*.dll

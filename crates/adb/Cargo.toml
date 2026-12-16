@@ -1,0 +1,12 @@
+[package]
+name = "rustinput-adb"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustinput-device = {path="../device"}
+tokio = {version="1", features=["rt","net","time","io-util","process","macros","sync"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation","Win32_Foundation","Win32_NetworkManagement_IpHelper","Win32_System_Threading"] }

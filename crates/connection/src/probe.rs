@@ -1,0 +1,213 @@
+use super::usb::*;
+use std::{path::PathBuf, time::Duration};
+
+#[tokio::test]
+#[ignore = "explicit real transport, wakes the screen without unlocking"]
+async fn warm_switch() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let (tx, rx) = channel(8);
+    let (done, result) = tokio::sync::oneshot::channel();
+    let start = std::time::Instant::now();
+    run(&adb, id, &apk, rx, move || {
+        println!("cold ready {:?}", start.elapsed());
+        tokio::spawn(async move {
+            for i in 0..5 {
+                let (ack, ok) = tokio::sync::oneshot::channel();
+                let start = std::time::Instant::now();
+                tx.send(Report::Activate(i == 0, ack)).await.unwrap();
+                ok.await.unwrap();
+                println!("warm ack {:?}", start.elapsed());
+                tx.send(Report::Release).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(210)).await;
+            }
+            tx.send(Report::Stop).await.unwrap();
+            done.send(()).unwrap();
+        });
+    })
+    .await
+    .unwrap();
+    result.await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "sends HOME, APP_SWITCH and BACK to an explicitly selected real device"]
+async fn navigation_session() {
+    let id: u64 = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let path = adb.clone();
+    let (tx, rx) = channel(8);
+    let (finish, done) = tokio::sync::oneshot::channel();
+    run(&adb, id, &apk, rx, move || {
+        tokio::spawn(async move {
+            for action in [2, 3, 1] {
+                tx.send(Report::Navigation([action])).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                let out = tokio::process::Command::new(&path)
+                    .args(["-t", &id.to_string(), "shell", "dumpsys", "window"])
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(out.status.success());
+                let data = String::from_utf8_lossy(&out.stdout);
+                assert!(data.contains("mCurrentFocus="));
+                for line in data
+                    .lines()
+                    .filter(|l| l.contains("mCurrentFocus=") || l.contains("mFocusedApp="))
+                {
+                    println!("action {action} {line}");
+                }
+                if std::env::var_os("RI_CHECK_RECENTS").is_some() {
+                    let view = tokio::process::Command::new(&path)
+                        .args([
+                            "-t",
+                            &id.to_string(),
+                            "exec-out",
+                            "uiautomator",
+                            "dump",
+                            "/dev/tty",
+                        ])
+                        .output()
+                        .await
+                        .unwrap();
+                    let xml = String::from_utf8_lossy(&view.stdout);
+                    let ids = xml
+                        .split("resource-id=\"")
+                        .skip(1)
+                        .filter_map(|s| s.split('"').next())
+                        .filter(|s| s.starts_with("com.miui.home:id/"))
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let expected = if action == 3 {
+                        "com.miui.home:id/clearAnimView"
+                    } else {
+                        "com.miui.home:id/workspace"
+                    };
+                    assert!(
+                        ids.contains(expected),
+                        "action {action} expected {expected}"
+                    );
+                    println!("action {action} verified {expected}");
+                }
+            }
+            tx.send(Report::Stop).await.unwrap();
+            finish.send(()).unwrap();
+        });
+    })
+    .await
+    .unwrap();
+    done.await.unwrap();
+}
+#[tokio::test]
+#[ignore = "real USB mouse round trip; set RI_TEST_TRANSPORT explicitly"]
+async fn probe() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let (tx, rx) = channel(8);
+    let path = adb.clone();
+    let (result, observed) = tokio::sync::oneshot::channel();
+    run(&adb, id, &apk, rx, move || {
+        tokio::spawn(async move {
+            let data = tokio::process::Command::new(path)
+                .args(["-t", &id.to_string(), "shell", "dumpsys", "input"])
+                .output()
+                .await
+                .unwrap();
+            for line in String::from_utf8_lossy(&data.stdout)
+                .lines()
+                .filter(|l| l.contains("Kynk"))
+            {
+                println!("{line}");
+            }
+            let text = String::from_utf8_lossy(&data.stdout);
+            let found = text.contains("Kynk Mouse") && text.contains("Kynk Keyboard");
+            result.send(found).unwrap();
+            if !found {
+                return;
+            }
+            for dx in [12i16, -12] {
+                let [a, b] = dx.to_le_bytes();
+                tx.send(Report::Mouse([0, a, b, 0, 0, 0, 0])).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(450)).await;
+            }
+            tx.send(Report::Stop).await.unwrap();
+        });
+    })
+    .await
+    .unwrap();
+    assert!(observed.await.unwrap());
+}
+
+#[tokio::test]
+#[ignore = "explicit wireless endpoint and hardware serial required; no input reports"]
+async fn wireless_session() {
+    use rustinput_adb::{devices, wireless};
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let addr = std::env::var("RI_WIRELESS").unwrap();
+    let serial = std::env::var("RI_SERIAL").unwrap();
+    println!(
+        "mDNS endpoints: {}",
+        wireless::discover(&adb).await.unwrap().len()
+    );
+    let existed = devices(&adb)
+        .await
+        .unwrap()
+        .iter()
+        .any(|d| d.serial == addr);
+    wireless::connect(&adb, &addr).await.unwrap();
+    let mut found = None;
+    for _ in 0..20 {
+        if let Some(d) = devices(&adb)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|d| d.serial == addr && d.status == rustinput_device::Status::Online)
+        {
+            found = d.transport_id;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let id = found.expect("No authorized wireless transport");
+    let out = tokio::process::Command::new(&adb)
+        .args(["-t", &id.to_string(), "shell", "getprop", "ro.serialno"])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .eq_ignore_ascii_case(&serial)
+    );
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let (tx, rx) = channel(8);
+    let path = adb.clone();
+    let (result, observed) = tokio::sync::oneshot::channel();
+    let session = run(&adb, id, &apk, rx, move || {
+        tokio::spawn(async move {
+            let data = tokio::process::Command::new(path)
+                .args(["-t", &id.to_string(), "shell", "dumpsys", "input"])
+                .output()
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&data.stdout);
+            result
+                .send(text.contains("Kynk Mouse") && text.contains("Kynk Keyboard"))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            tx.send(Report::Stop).await.unwrap();
+        });
+    })
+    .await;
+    if !existed {
+        wireless::disconnect(&adb, &addr).await.unwrap();
+    }
+    session.unwrap();
+    assert!(observed.await.unwrap());
+}

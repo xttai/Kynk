@@ -1,0 +1,17 @@
+[package]
+name = "rustinput-clipboard"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio = {version="1",features=["net","io-util","time"]}
+getrandom = "0.3"
+rustinput-adb = {path="../adb"}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_System_DataExchange","Win32_System_Memory"]}
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
+tokio = {version="1",features=["macros","rt"]}
