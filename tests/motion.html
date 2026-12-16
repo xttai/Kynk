@@ -1,0 +1,40 @@
+<!doctype html>
+<html data-motion="system" lang="zh">
+<meta charset="utf-8">
+<link rel="stylesheet" href="../apps/windows/ui/src/theme.css">
+<link rel="stylesheet" href="../apps/windows/ui/src/motion.css">
+<nav style="--index:2"><button>控制台</button><button>设备管理</button><button>无线连接</button></nav>
+<article><div class="page">
+  <div class="tabs" style="--index:3"><button>常规</button><button>控制</button><button>快捷键</button><button>外观</button></div>
+  <input type="checkbox" role="switch">
+  <section aria-busy="true"></section>
+</div></article>
+<output></output>
+<script>
+window.onload=()=>{
+  const root=document.documentElement
+  const style=(s,p)=>getComputedStyle(document.querySelector(s),p)
+  const check=(value,name)=>{if(!value)throw Error(name)}
+  const disabled=()=>style('.page').animationName==='none'&&style('section','::after').animationName==='none'&&style('input','::before').transitionDuration==='0s'
+  try {
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+    if(reduced)check(disabled(),'system override')
+    else {
+      check(style('.page').animationName==='enter-page','page')
+      check(style('section','::after').animationName==='scan','scan')
+      check(style('input','::before').transitionDuration!=='0s','switch')
+    }
+    root.dataset.motion='off'
+    check(disabled(),'user override')
+    const marker=style('nav','::before')
+    const y=parseFloat(marker.top)+new DOMMatrix(marker.transform).m42+9
+    const current=document.querySelector('nav button:last-child')
+    check(Math.abs(y-current.offsetTop-current.offsetHeight/2)<1,'nav alignment')
+    const bar=style('.tabs','::after')
+    const x=parseFloat(bar.left)+new DOMMatrix(bar.transform).m41+parseFloat(bar.width)/2
+    const tab=document.querySelector('.tabs button:last-child')
+    check(Math.abs(x+tab.parentElement.getBoundingClientRect().left+tab.parentElement.clientLeft-tab.getBoundingClientRect().left-tab.getBoundingClientRect().width/2)<1,'tab alignment '+[x,tab.offsetLeft,tab.offsetWidth,bar.width,bar.transform])
+    document.querySelector('output').textContent='PASS reduced='+reduced
+  }catch(e){document.querySelector('output').textContent='FAIL '+e.message}
+}
+</script></html>

@@ -1,0 +1,8 @@
+[package]
+name = "rustinput-protocol"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+crc32c = "0.6"

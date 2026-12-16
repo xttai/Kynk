@@ -1,0 +1,11 @@
+{
+  "productName":"Kynk",
+  "version":"0.3.3",
+  "identifier":"dev.kynk.desktop",
+  "build":{"frontendDist":"ui/dist","beforeBuildCommand":"npm --prefix ui run build"},
+  "app":{
+    "windows":[{"create":false,"title":"Kynk","width":980,"height":660,"minWidth":720,"minHeight":500}],
+    "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'"}
+  },
+  "bundle":{"publisher":"xuan_","targets":["nsis"],"icon":["icons/kynk.ico"]}
+}
