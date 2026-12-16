@@ -300,13 +300,7 @@ pub fn create(origin: POINT, name: &str, hint: &str, preview: bool) -> Result<HW
 #[ignore = "displays the overlay without capturing input"]
 fn preview() {
     unsafe {
-        let hwnd = create(
-            POINT::default(),
-            "Android Device",
-            "Ctrl + Alt + S",
-            true,
-        )
-        .unwrap();
+        let hwnd = create(POINT::default(), "Android Device", "Ctrl + Alt + S", true).unwrap();
         let mut msg = MSG::default();
         for _ in 0..120 {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
