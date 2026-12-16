@@ -158,7 +158,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       <div className="brand">Kynk</div>
       <nav style={{'--index':page} as CSSProperties}>{nav.map((n,index)=><button key={n} aria-current={page===index} onClick={()=>{setError('');setPage(index)}}>
         <Icon name={index===0?'home':index===1?'phone':index===2?'wifi':index===3?'settings':'help'}/>{t(n)}</button>)}</nav>
-      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk 0.3.3</small></div>
+      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk 0.3.4</small></div>
     </aside>
     <article><div key={page} className="page">
       <header><h1>{t(nav[page])}</h1>{page<3&&<button disabled={busy||switching||(paused&&page!==2)} onClick={page===2?()=>setPage(1):refresh} title={page===2?t("查看设备"):t("重新检测 ADB")}>{page===2?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
@@ -227,7 +227,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         <section className="hero"><div><h2>Kynk</h2><p>Cross-platform keyboard &amp; mouse sharing</p><p>{t("Keyboard + Link · Windows 与 Android 键鼠共享")}</p></div><Diagram connected={true}/></section>
         <h3>{t("应用信息")}</h3><section>
           <div className="row"><div>{t("作者")}</div><strong>xuan_</strong></div>
-          <div className="row"><div>{t("版本")}</div>0.3.3</div>
+          <div className="row"><div>{t("版本")}</div>0.3.4</div>
           <div className="row"><div>{t("通信协议")}</div>v{version??'—'}</div>
         </section>
       </>}

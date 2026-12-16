@@ -2,9 +2,9 @@
 
 **Cross-platform keyboard & mouse sharing**
 
-Use your Windows keyboard and mouse on an Android phone or tablet over USB or Wi-Fi. Press **Ctrl + Alt + F9** to switch to Android and press it again to return to your PC. Keep the Android screen in view. Kynk sends input without streaming video.
+Use your Windows keyboard and mouse on an Android phone or tablet over USB or Wi-Fi. Press **Ctrl + Alt + S** to switch to Android and press it again to return to your PC. Keep the Android screen in view. Kynk sends input without streaming video.
 
-[**Download Kynk 0.3.3 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.3/Kynk-0.3.3-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.3) · [简体中文](README.zh-CN.md)
+[**Download Kynk 0.3.4 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.4/Kynk-0.3.4-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.4) · [简体中文](README.zh-CN.md)
 
 ![Kynk dashboard with a wireless Android connection, the Start control button and clipboard sharing turned off](docs/screenshots/dashboard.png)
 
@@ -19,7 +19,7 @@ Run the Windows installer and choose a writable folder. The installer includes A
 To check the download, run the following command in the download folder and compare its output with the SHA-256 file on the release page.
 
 ```powershell
-Get-FileHash .\Kynk-0.3.3-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Kynk-0.3.4-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Connect your first device
@@ -43,10 +43,12 @@ Automatic reconnection remembers the last wireless device. Reconnecting does not
 
 | Default shortcut | Action |
 | --- | --- |
-| Ctrl + Alt + F9 | Switch between Windows and Android |
+| Ctrl + Alt + S | Switch between Windows and Android |
 | F3 | Back |
 | F2 | Home |
 | F1 | Recent apps |
+
+Upgrading preserves saved shortcuts. To change only the switch key, open **Settings → Shortcuts**, set **Switch control** to **Ctrl + Alt + S**, then select **Save shortcuts**.
 
 Navigation keys apply only during control. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally. Change any binding under **Settings → Shortcuts**.
 

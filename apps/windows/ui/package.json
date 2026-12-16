@@ -1,5 +1,5 @@
 {
- "name":"kynk-ui","private":true,"version":"0.3.3","type":"module",
+ "name":"kynk-ui","private":true,"version":"0.3.4","type":"module",
  "scripts":{"build":"tsc --noEmit && vite build","dev":"vite"},
  "dependencies":{"react":"^19.0.0","react-dom":"^19.0.0","@tauri-apps/api":"^2.0.0"},
  "devDependencies":{"@types/react":"^19","@types/react-dom":"^19","vite":"^7","typescript":"^5.9"}
