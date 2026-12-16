@@ -211,3 +211,61 @@ async fn wireless_session() {
     session.unwrap();
     assert!(observed.await.unwrap());
 }
+
+// Measure sender backpressure, not the tablet's display or end-to-end motion delay.
+#[tokio::test]
+#[ignore = "physical tablet: moves pointer back and forth for 15 seconds"]
+async fn wireless_motion() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let (tx, rx) = channel(1);
+    let (done, result) = tokio::sync::oneshot::channel();
+    let mut latency = Vec::new();
+    run_measured(
+        &adb,
+        id,
+        &apk,
+        rx,
+        move || {
+            tokio::spawn(async move {
+                let mut samples = vec![];
+                let mut tick = tokio::time::interval(Duration::from_millis(4));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let begin = std::time::Instant::now();
+                while begin.elapsed() < Duration::from_secs(15) || samples.len() % 32 != 0 {
+                    tick.tick().await;
+                    let dx: i16 = if samples.len() % 32 < 16 { 1 } else { -1 };
+                    let [a, b] = dx.to_le_bytes();
+                    let now = std::time::Instant::now();
+                    tx.send(Report::Mouse([0, a, b, 0, 0, 0, 0])).await.unwrap();
+                    drop(tx.reserve().await.unwrap());
+                    samples.push(now.elapsed().as_micros());
+                }
+                tx.send(Report::Stop).await.unwrap();
+                done.send(samples).unwrap();
+            });
+        },
+        |rtt| latency.push(rtt.as_micros()),
+    )
+    .await
+    .unwrap();
+    assert!(!latency.is_empty());
+    latency.sort_unstable();
+    println!(
+        "heartbeat RTT us: n={} median={} max={}",
+        latency.len(),
+        latency[latency.len() / 2],
+        latency.last().unwrap()
+    );
+    let mut v = result.await.unwrap();
+    v.sort_unstable();
+    println!(
+        "sender dequeue us: n={} p95={} max={} over4ms={}",
+        v.len(),
+        v[v.len() * 95 / 100],
+        v.last().unwrap(),
+        v.iter().filter(|x| **x > 4000).count()
+    );
+}

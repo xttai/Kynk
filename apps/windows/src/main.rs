@@ -245,6 +245,7 @@ fn main() {
                 .ok_or("missing executable directory")?
                 .to_owned();
             app.manage(control::Control {
+                wifi_state: Default::default(),
                 last_return: Default::default(),
                 root: bin.clone(),
                 settings: root.clone(),

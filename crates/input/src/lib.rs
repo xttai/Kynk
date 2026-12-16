@@ -1,4 +1,6 @@
-//! Physical key state only. No OS capture.
+//! Physical key state and foreground input sharing.
+#[cfg(windows)]
+mod foreground;
 use std::collections::BTreeSet;
 #[derive(Default)]
 pub struct Pressed(BTreeSet<(u16, u16)>);

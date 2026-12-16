@@ -181,4 +181,5 @@ async fn missing_binary() {
     );
 }
 
+pub mod power;
 pub mod tunnel;

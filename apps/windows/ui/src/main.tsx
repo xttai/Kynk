@@ -37,6 +37,8 @@ function Diagram({connected,active=false}:{connected:boolean,active?:boolean}){
   </svg>
 }
 
+type InputOptions={developer:boolean,quick:boolean,wake:boolean,root_wifi:boolean}
+type InputState=[InputOptions,boolean]
 type Language='system'|'zh-CN'|'en'
 type LanguageState=[Language,boolean]
 function App({mode,english,changeLanguage}:{mode:Language,english:boolean,changeLanguage:(value:Language)=>Promise<void>}){
@@ -45,16 +47,19 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const theme=useAppearance()
   const [page,setPage]=useState(0)
   const [group,setGroup]=useState('常规')
-  const [[quick,wake,prepared],setInput]=useState<[boolean,boolean,boolean]>([false,true,false])
+  const [[options,prepared],setInput]=useState<InputState>([{quick:false,wake:true,developer:false,root_wifi:false},false])
+  const {quick,wake,developer,root_wifi}=options
   const [savingInput,setSavingInput]=useState(false)
-  function updateInput(next:[boolean,boolean]){
+  function updateInput(next:Partial<InputOptions>){
     setSavingInput(true)
-    void action(async()=>setInput(await invoke<[boolean,boolean,boolean]>('input_options',{change:next}))).finally(()=>setSavingInput(false))
+    void action(async()=>setInput(await invoke<InputState>('input_options',{change:{...options,...next}}))).finally(()=>setSavingInput(false))
   }
   useLayoutEffect(()=>{document.querySelector('article')?.scrollTo(0,0)},[page,group])
   const [data,setData]=useState<Snapshot>()
   const [error,setError]=useState('')
   const [bindings,setBindings]=useState<KeyState>()
+  const [wifiState,setWifiState]=useState<string|null>(null)
+  const [rtt,setRtt]=useState<[string,number]|null>(null)
   const [busy,setBusy]=useState(false)
   const [reconnect,setReconnect]=useState<boolean>()
   const [[lastName,lastAddress,restoreStatus],setRestore]=useState<[string,string,string]>(['','',''])
@@ -125,9 +130,9 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
     }
     async function actionStatus(){
       try{
-        const [s,[running,notice]]=await Promise.all([invoke<Snapshot>('adb_status'),invoke<[boolean,string|null]>('control_status')])
-        const [sync,restore,input]=await Promise.all([invoke<number>('copy_text',{change:null,key:null}),invoke<[string,string,string]>('restore_status'),invoke<[boolean,boolean,boolean]>('input_options',{change:null})])
-        if(live){setInput(input);setRestore(restore);setCopy(sync);setData(s);setBusy(running);if(notice)setError(notice)}
+        const [s,[running,notice,latency,power]]=await Promise.all([invoke<Snapshot>('adb_status'),invoke<[boolean,string|null,[string,number]|null,string|null]>('control_status')])
+        const [sync,restore,input]=await Promise.all([invoke<number>('copy_text',{change:null,key:null}),invoke<[string,string,string]>('restore_status'),invoke<InputState>('input_options',{change:null})])
+        if(live){setInput(input);setRestore(restore);setCopy(sync);setData(s);setBusy(running);setRtt(latency);setWifiState(power);if(notice)setError(notice)}
       }
       catch(e){if(live)setError(String(e))}
     }
@@ -158,7 +163,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       <div className="brand">Kynk</div>
       <nav style={{'--index':page} as CSSProperties}>{nav.map((n,index)=><button key={n} aria-current={page===index} onClick={()=>{setError('');setPage(index)}}>
         <Icon name={index===0?'home':index===1?'phone':index===2?'wifi':index===3?'settings':'help'}/>{t(n)}</button>)}</nav>
-      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk 0.3.4</small></div>
+      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk 0.3.6</small></div>
     </aside>
     <article><div key={page} className="page">
       <header><h1>{t(nav[page])}</h1>{page<3&&<button disabled={busy||switching||(paused&&page!==2)} onClick={page===2?()=>setPage(1):refresh} title={page===2?t("查看设备"):t("重新检测 ADB")}>{page===2?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
@@ -176,10 +181,12 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         <div className="telemetry" aria-label={t("连接诊断")}>
           <div>{t("设备通道")}<strong>{canStart?t(links[target.transport]):t('离线')}</strong></div>
           <div>{t("输入通道")}<strong>{busy?t('切换或控制中'):prepared?t('就绪'):t('按需建立')}</strong></div>
+          <div title={t("输入通道建立后显示最近一次心跳往返时间")}>{t("实时延迟")} · RTT<strong>{rtt&&canStart&&target&&rtt[0]===keyOf(target)?rtt[1].toFixed(1)+" ms":"—"}</strong></div>
           <div>{t("协议")}<strong>UHID · v{version??'—'}</strong></div>
         </div><h3>{t("控制与同步")}</h3>
         <section>
           <div className="row"><Icon name="mouse"/><div>{t("鼠标与键盘")}<small>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</small></div><span className="tag">{canStart?t(links[target.transport])+' · ':''}UHID</span></div>
+          {developer&&root_wifi&&target?.transport==='Wireless'&&<div className="row"><Icon name="settings"/><div>{t("无线低延迟模式（Root）")}</div><span className="tag">{t(wifiState??"切入时检查")}</span></div>}
           <div className="row"><Icon name="key"/><div>{t("切换控制权")}<small>{bindings?.[1]?t('按一次控制设备，再按一次返回电脑。'):t('请在设置中配置全局快捷键')}</small></div><kbd>{bindings?display(bindings[0].device):'—'}</kbd></div>
           {copySwitch}
           <button className="row" onClick={()=>setPage(1)}><Icon name="phone"/><div>{t("已发现的设备")}<small>{t("查看授权状态或切换控制目标")}</small></div><span>{devices.length}</span><Icon name="arrow"/></button>
@@ -227,7 +234,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         <section className="hero"><div><h2>Kynk</h2><p>Cross-platform keyboard &amp; mouse sharing</p><p>{t("Keyboard + Link · Windows 与 Android 键鼠共享")}</p></div><Diagram connected={true}/></section>
         <h3>{t("应用信息")}</h3><section>
           <div className="row"><div>{t("作者")}</div><strong>xuan_</strong></div>
-          <div className="row"><div>{t("版本")}</div>0.3.4</div>
+          <div className="row"><div>{t("版本")}</div>0.3.6</div>
           <div className="row"><div>{t("通信协议")}</div>v{version??'—'}</div>
         </section>
       </>}
@@ -261,18 +268,29 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
             <input type="checkbox" role="switch" checked={tray??true} disabled={tray===undefined}
               onChange={e=>{const change=e.target.checked;void action(async()=>setTray(await invoke<boolean>('close_to_tray',{change})))}}/></label>
         </section>
-        <h3>{t("连接")}</h3>{restorePanel}<h3>{t("诊断")}</h3><section>
+        <h3>{t("连接")}</h3>{restorePanel}
+        <h3>{t("开发者模式")}</h3>
+        <section><label className="row"><Icon name="settings"/><div>{t("开发者模式")}<small>{t("在控制设置中显示实验性选项。关闭时一并停用这些功能。")}</small></div>
+          <input type="checkbox" role="switch" checked={developer} disabled={savingInput||busy} onChange={e=>updateInput({developer:e.target.checked})}/></label></section>
+        <h3>{t("诊断")}</h3><section>
         <div className="row"><Icon name="pc"/><div>{t("本机环境")}<small>ADB {data?.version??'—'}</small></div>{t("协议 v")}{version??'—'}</div>
         </section>
         </>}
         {group==='控制'&&<>
           <h3>{t("设备切换")}</h3>
           <section>
-            <label className="row"><Icon name="mouse"/><div>{t("快速切换")} <span className="experimental">{t("实验性")}</span><small>{t("为当前设备预连接一次。断开后等待手动切入。保持虚拟键鼠连接可能增加耗电或影响软键盘。")}</small></div>
-              <input type="checkbox" role="switch" checked={quick} disabled={savingInput||busy} onChange={e=>updateInput([e.target.checked,wake])}/></label>
+
             <label className="row"><Icon name="phone"/><div>{t("切入时唤醒屏幕")}<small>{t("仅切换到 Android 时发送唤醒键。锁屏仍需手动解锁。")}</small></div>
-              <input type="checkbox" role="switch" checked={wake} disabled={savingInput||busy} onChange={e=>updateInput([quick,e.target.checked])}/></label>
+              <input type="checkbox" role="switch" checked={wake} disabled={savingInput||busy} onChange={e=>updateInput({wake:e.target.checked})}/></label>
           </section>
+          {developer&&<>
+          <h3>{t("实验性选项")}</h3>
+          <section>
+            <label className="row"><Icon name="mouse"/><div>{t("无线低延迟模式（Root）")} <span className="experimental">{t("实验性")}</span><small>{t("仅在无线控制时通过 su 暂时关闭 wlan0 省电。返回或断线后尝试恢复。可能增加耗电，仅在可信设备上授权。")}</small></div>
+              <input type="checkbox" role="switch" checked={root_wifi} disabled={savingInput||busy} onChange={e=>updateInput({root_wifi:e.target.checked})}/></label>
+            <label className="row"><Icon name="mouse"/><div>{t("快速切换")} <span className="experimental">{t("实验性")}</span><small>{t("为当前设备预连接一次。断开后等待手动切入。保持虚拟键鼠连接可能增加耗电或影响软键盘。")}</small></div>
+              <input type="checkbox" role="switch" checked={quick} disabled={savingInput||busy} onChange={e=>updateInput({quick:e.target.checked})}/></label>
+          </section></>}
           <h3>{t("复制与粘贴")}</h3><section>{copySwitch}</section>
           <p className="note"><Icon name="help"/>{t("按")}  {bindings?display(bindings[0].device):t('切换快捷键')} {t(" 返回电脑。失去焦点会立即停止输入，复制粘贴独立开关。")}</p>
         </>}

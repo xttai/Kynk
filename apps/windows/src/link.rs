@@ -18,6 +18,7 @@ use tokio::{
 #[derive(Default)]
 pub struct Link {
     ready: Mutex<Option<(String, Sender<Report>)>>,
+    pub rtt: Mutex<Option<(String, std::time::Instant, f64)>>,
     pub epoch: AtomicU64,
     pub running: AtomicBool,
     pub notify: Notify,
@@ -36,9 +37,12 @@ impl Link {
 #[tauri::command]
 pub fn input_options(
     app: AppHandle,
-    change: Option<(bool, bool)>,
-) -> Result<(bool, bool, bool), String> {
-    let (quick, wake) = app
+    change: Option<rustinput_core::InputOptions>,
+) -> Result<(rustinput_core::InputOptions, bool), String> {
+    if change.is_some() && app.state::<Control>().busy() {
+        return Err("请先返回电脑".into());
+    }
+    let options = app
         .state::<Preferences>()
         .input_options(change)
         .map_err(|e| e.to_string())?;
@@ -52,7 +56,7 @@ pub fn input_options(
         .snapshot()
         .selected
         .is_some_and(|key| link.sender(&key).is_some());
-    Ok((quick, wake, prepared))
+    Ok((options, prepared))
 }
 
 pub async fn run(app: AppHandle) {
@@ -66,7 +70,7 @@ pub async fn run(app: AppHandle) {
             return;
         }
         let snapshot = monitor.snapshot();
-        let wanted = || control.busy() || prefs.input_options(None).is_ok_and(|p| p.0);
+        let wanted = || control.busy() || prefs.input_options(None).is_ok_and(|p| p.quick);
         let target = snapshot.devices.iter().find(|d| {
             Some(d.key()) == snapshot.selected
                 && d.status == rustinput_device::Status::Online
@@ -101,9 +105,22 @@ pub async fn run(app: AppHandle) {
         let (tx, rx) = usb::channel(256);
         link.running.store(true, Release);
         let (ready, rx_ready) = oneshot::channel();
-        let session = usb::run(&adb, id, &apk, rx, move || {
-            let _ = ready.send(());
-        });
+        let session = usb::run_measured(
+            &adb,
+            id,
+            &apk,
+            rx,
+            move || {
+                let _ = ready.send(());
+            },
+            |elapsed| {
+                *link.rtt.lock().unwrap() = Some((
+                    key.clone(),
+                    std::time::Instant::now(),
+                    elapsed.as_secs_f64() * 1000.0,
+                ));
+            },
+        );
         tokio::pin!(session);
         // Always drive the tunnel to completion so its forward and APK are cleaned up.
         let outcome = tokio::select! {
@@ -128,6 +145,7 @@ pub async fn run(app: AppHandle) {
             }
         };
         *link.ready.lock().unwrap() = None;
+        *link.rtt.lock().unwrap() = None;
         link.running.store(false, Release);
         if outcome.is_err() && current() {
             control.notice("输入通道已断开，已暂停重试。请检查设备后再次切入。".into());

@@ -1,4 +1,4 @@
-//! Foreground-only capture. No global keyboard hook or background input.
+//! Foreground-only capture with a session-scoped keyboard hook and raw mouse input.
 use crate::{Pressed, hid::Pointer};
 use std::{
     ptr::{null, null_mut},
@@ -21,13 +21,13 @@ impl Drop for Guard {
         // SAFETY: runs on the creating thread, including on early returns.
         unsafe {
             if self.registered {
-                let remove = [2, 6].map(|usage| RAWINPUTDEVICE {
+                let remove = [2].map(|usage| RAWINPUTDEVICE {
                     usUsagePage: 1,
                     usUsage: usage,
                     dwFlags: RIDEV_REMOVE,
                     hwndTarget: null_mut(),
                 });
-                RegisterRawInputDevices(remove.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32);
+                RegisterRawInputDevices(remove.as_ptr(), 1, size_of::<RAWINPUTDEVICE>() as u32);
             }
             if self.clipped {
                 ClipCursor(null());
@@ -106,13 +106,13 @@ pub fn capture(
                 MsgWaitForMultipleObjects(0, null(), 0, 5, QS_ALLINPUT);
             }
         }
-        let devices = [2, 6].map(|usage| RAWINPUTDEVICE {
+        let devices = [2].map(|usage| RAWINPUTDEVICE {
             usUsagePage: 1,
             usUsage: usage,
             dwFlags: RIDEV_NOLEGACY,
             hwndTarget: hwnd,
         });
-        if RegisterRawInputDevices(devices.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+        if RegisterRawInputDevices(devices.as_ptr(), 1, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
             return Err("Raw Input 注册失败");
         }
         guard.registered = true;
@@ -127,6 +127,7 @@ pub fn capture(
         }
         guard.clipped = true;
         ShowCursor(0);
+        let keyboard = crate::foreground::Keyboard::attach(hwnd)?;
         let mut pointer = Pointer::default();
         let mut keys = Pressed::default();
         if !active() || GetForegroundWindow() != hwnd || !send(Event::Entered) {
@@ -190,41 +191,40 @@ pub fn capture(
                             pointer.buttons(info.usButtonFlags, info.usButtonData as i16);
                             flush(&mut pointer, &mut send)?;
                         }
-                    } else if raw.header.dwType == RIM_TYPEKEYBOARD {
-                        let k = raw.data.keyboard;
-                        let chord = (modifiers(mods), k.VKey);
-                        let down = k.Flags & 1 == 0;
-                        match route(&mut routing, chord, down, switch, &navigation) {
-                            Action::Switch => {
-                                send(Event::Return);
-                                return Ok(());
-                            }
-                            Action::Forward => {}
-                            action => {
-                                DispatchMessageW(&msg);
-                                if let Action::Navigate(n) = action {
-                                    flush(&mut pointer, &mut send)?;
-                                    if !send(Event::Navigation(n)) {
-                                        return Err("导航发送失败");
-                                    }
-                                }
-                                continue;
-                            }
+                    }
+                } else if msg.message == crate::foreground::READY && msg.hwnd == hwnd {
+                    let Some(k) = keyboard.take()? else { continue };
+                    let chord = (modifiers(mods), k.vk);
+                    let down = k.down;
+                    match route(&mut routing, chord, down, switch, &navigation) {
+                        Action::Switch => {
+                            send(Event::Return);
+                            return Ok(());
                         }
-                        if let Some(data) = keys.key(k.MakeCode, k.Flags & 2 != 0, k.Flags & 1 == 0)
-                        {
-                            mods = data[0];
-                            // Keep the switch prefix local until an ordinary key or mouse uses it.
-                            if defer_prefix(&sent, &data, switch.0) {
-                                continue;
+                        Action::Forward => {}
+                        action => {
+                            if let Action::Navigate(n) = action {
+                                flush(&mut pointer, &mut send)?;
+                                if !send(Event::Navigation(n)) {
+                                    return Err("导航发送失败");
+                                }
                             }
-                            sent = data;
-                            flush(&mut pointer, &mut send)?;
-                            if !send(Event::Keyboard(data)) {
-                                return Err("连接中断，控制已释放");
-                            }
+                            continue;
                         }
                     }
+                    if let Some(data) = keys.key(k.scan, k.extended, down) {
+                        mods = data[0];
+                        // Keep the switch prefix local until an ordinary key or mouse uses it.
+                        if defer_prefix(&sent, &data, switch.0) {
+                            continue;
+                        }
+                        sent = data;
+                        flush(&mut pointer, &mut send)?;
+                        if !send(Event::Keyboard(data)) {
+                            return Err("连接中断，控制已释放");
+                        }
+                    }
+                    continue;
                 }
                 if !(WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message) {
                     DispatchMessageW(&msg);
@@ -240,7 +240,9 @@ pub fn capture(
 }
 
 fn defer_prefix(sent: &[u8; 8], next: &[u8; 8], switch: u32) -> bool {
-    sent == &[0; 8] && next[1..] == [0; 7] && modifiers(next[0]) & !switch == 0
+    sent == &[0; 8]
+        && next[1..] == [0; 7]
+        && (modifiers(next[0]) & !switch == 0 || modifiers(next[0]) == 8)
 }
 #[test]
 fn switch_prefix_stays_local() {
@@ -309,6 +311,10 @@ fn route(
     if let Some(i) = navigation.iter().position(|&c| c == chord) {
         return Action::Navigate(i as u8 + 1);
     }
+    // Android launchers do not consistently bind Meta+D to Home.
+    if chord == (8, 0x44) {
+        return Action::Navigate(2);
+    }
     *slot = KeyRoute::Forward;
     Action::Forward
 }
@@ -331,4 +337,35 @@ fn navigation_consumes_repeat_and_release() {
     assert_eq!(press(0, 65, true), Action::Forward);
     assert_eq!(press(2, 65, false), Action::Forward);
     assert_eq!(press(3, 83, true), Action::Switch);
+}
+
+#[test]
+fn tablet_shortcuts_preserve_explicit_bindings() {
+    let mut routing = [KeyRoute::Idle; 256];
+    let nav = [(0, 114), (0, 113), (0, 112)];
+    let mut action = |mods, vk, down| route(&mut routing, (mods, vk), down, (3, 83), &nav);
+    assert_eq!(action(8, 68, true), Action::Navigate(2));
+    assert_eq!(action(8, 68, true), Action::Ignore);
+    assert_eq!(action(0, 68, false), Action::Ignore);
+    assert_eq!(action(1, 9, true), Action::Forward);
+    assert_eq!(action(1, 9, false), Action::Forward);
+    assert_eq!(action(5, 9, true), Action::Forward);
+    assert_eq!(action(0, 9, false), Action::Forward);
+    assert_eq!(action(3, 83, true), Action::Switch);
+    assert_eq!(
+        route(&mut routing, (8, 68), true, (8, 68), &nav),
+        Action::Switch
+    );
+}
+
+#[test]
+fn alt_tab_releases_and_meta_prefix_stays_local() {
+    let mut keys = Pressed::default();
+    let win = keys.key(0x5b, true, true).unwrap();
+    assert!(defer_prefix(&[0; 8], &win, 3));
+    assert_eq!(keys.key(0x5b, true, false), Some([0; 8]));
+    keys.key(0x38, false, true);
+    assert_eq!(keys.key(0x0f, false, true), Some([4, 0, 43, 0, 0, 0, 0, 0]));
+    assert_eq!(keys.key(0x0f, false, false), Some([4, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(keys.key(0x38, false, false), Some([0; 8]));
 }

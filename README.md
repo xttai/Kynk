@@ -4,9 +4,11 @@
 
 Use your Windows keyboard and mouse on an Android phone or tablet over USB or Wi-Fi. Press **Ctrl + Alt + S** to switch to Android and press it again to return to your PC. Keep the Android screen in view. Kynk sends input without streaming video.
 
-[**Download Kynk 0.3.4 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.4/Kynk-0.3.4-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.4) · [简体中文](README.zh-CN.md)
+[**Download Kynk 0.3.6 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.6) · [简体中文](README.zh-CN.md)
 
 ![Kynk dashboard with a wireless Android connection, the Start control button and clipboard sharing turned off](docs/screenshots/dashboard.png)
+
+*Screenshots show version 0.3.4. Version 0.3.6 adds live latency and optional developer settings.*
 
 ## Before you install
 
@@ -19,7 +21,7 @@ Run the Windows installer and choose a writable folder. The installer includes A
 To check the download, run the following command in the download folder and compare its output with the SHA-256 file on the release page.
 
 ```powershell
-Get-FileHash .\Kynk-0.3.4-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Kynk-0.3.6-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Connect your first device
@@ -44,13 +46,15 @@ Automatic reconnection remembers the last wireless device. Reconnecting does not
 | Default shortcut | Action |
 | --- | --- |
 | Ctrl + Alt + S | Switch between Windows and Android |
+| Win + D | Go to the Android home screen |
+| Alt + Tab | Switch Android apps |
 | F3 | Back |
 | F2 | Home |
 | F1 | Recent apps |
 
 Upgrading preserves saved shortcuts. To change only the switch key, open **Settings → Shortcuts**, set **Switch control** to **Ctrl + Alt + S**, then select **Save shortcuts**.
 
-Navigation keys apply only during control. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally. Change any binding under **Settings → Shortcuts**.
+These Android shortcuts work while the control bar has focus. Kynk installs a temporary Windows keyboard hook for this session and removes it when control ends. Custom bindings take priority. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally. Change any binding under **Settings → Shortcuts**.
 
 | Customize keyboard shortcuts | Choose a theme and accent color |
 | --- | --- |
@@ -59,7 +63,16 @@ Navigation keys apply only during control. Changing focus away from the control 
 - **Clipboard** — Turn on **Share clipboard** on the dashboard to share newly copied plain text in both directions. Leave it off when copying passwords or verification codes.
 - **Language** — Kynk follows the Windows display language on first launch. Chinese variants use Simplified Chinese. Other languages use English. Override this under **Settings → General → Display language**.
 - **Tray** — Start at sign-in and close to tray are independent options. Right-click the tray icon to exit completely.
-- **Fast switching** — This experimental option keeps the input channel ready between sessions. Leave it off if you encounter repeated connections.
+- **Latency** — The dashboard shows the latest heartbeat round trip (RTT) while an input channel is open. A dash means no fresh sample is available. This measures the connection, not screen response time.
+
+### Optional experiments
+
+Enable **Settings → General → Developer mode** to see **Settings → Control → Experiments**. Turning Developer mode off disables both options.
+
+- **Fast switching** keeps a virtual keyboard and mouse connected between sessions. This may increase battery use and affect the on-screen keyboard.
+- **Low-latency Wi-Fi (Root)** temporarily disables Wi-Fi power saving on compatible rooted Android devices during wireless control. Kynk checks the original state and attempts to restore it when you return or the device stops receiving keepalives for about three seconds. USB and ordinary wireless control do not require root.
+
+Both options default to off. Root access is granted to the Android ADB shell. Use it only on a trusted computer and network. The device must support su, iw, flock and wlan0. If the root process is forcibly killed or the driver fails, check the power setting manually. See the [recovery instructions](docs/development.md).
 
 ## Troubleshooting
 
