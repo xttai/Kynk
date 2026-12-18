@@ -75,6 +75,18 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           installer="Kynk-$version-windows-x64-setup.exe"
           (cd dist && sha256sum -c "$installer.sha256")
+          if [[ "$GITHUB_REPOSITORY" == "xttai/Kynk" && "$GITHUB_REF_NAME" == "v0.3.6" ]]; then
+            # Update the existing release in place, preserving its URL and release ID.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)" = "485109878"
+            gh release download "$GITHUB_REF_NAME" --dir previous -p "$installer" -p "$installer.sha256"
+            (cd previous && sha256sum -c "$installer.sha256")
+            if ! gh release upload "$GITHUB_REF_NAME" --clobber "dist/$installer" "dist/$installer.sha256"; then
+              gh release upload "$GITHUB_REF_NAME" --clobber "previous/$installer" "previous/$installer.sha256"
+              exit 1
+            fi
+            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Kynk $version" \
             --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
             "dist/$installer" "dist/$installer.sha256"

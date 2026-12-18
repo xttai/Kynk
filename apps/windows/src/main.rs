@@ -4,6 +4,30 @@ mod control;
 mod copy_text;
 mod popup;
 
+#[tauri::command]
+fn open_project() -> Result<(), &'static str> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        w,
+    };
+    // Only open this fixed HTTPS destination. No command or URL comes from the webview.
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            w!("open"),
+            w!("https://github.com/xttai/Kynk"),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err("无法打开默认浏览器，请检查 Windows 默认应用设置。");
+    }
+    Ok(())
+}
+
 fn english_for_langid(id: u16) -> bool {
     // PRIMARYLANGID strips the regional sublanguage.
     id & 0x03ff != 4
@@ -271,6 +295,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            open_project,
             link::input_options,
             startup::autostart,
             language,

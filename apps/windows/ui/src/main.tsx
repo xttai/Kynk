@@ -234,6 +234,12 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         <section className="hero"><div><h2>Kynk</h2><p>Cross-platform keyboard &amp; mouse sharing</p><p>{t("Keyboard + Link · Windows 与 Android 键鼠共享")}</p></div><Diagram connected={true}/></section>
         <h3>{t("应用信息")}</h3><section>
           <div className="row"><div>{t("作者")}</div><strong>xuan_</strong></div>
+          <button className="row" title={t("在默认浏览器中打开")} onClick={()=>void action(()=>invoke('open_project'))}>
+            <div>{t("GitHub 项目")}</div><span>github.com/xttai/Kynk</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 3H2.5v10.5H13V10M7 9l6.5-6.5M8.5 2.5h5v5"/>
+            </svg>
+          </button>
           <div className="row"><div>{t("版本")}</div>0.3.6</div>
           <div className="row"><div>{t("通信协议")}</div>v{version??'—'}</div>
         </section>
