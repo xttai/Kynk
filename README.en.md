@@ -107,4 +107,4 @@ The debug executable is in **target/debug** alongside **kynk-server.apk**. The i
 
 ## License
 
-Kynk is developed by **xuan_** and released under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Gradle notices](docs/Gradle-NOTICE.txt), [Apache 2.0 license](docs/Apache-2.0.txt) and the Platform-Tools notices included with the installer.
+Kynk is developed by [xuan_ (@xttai)](https://github.com/xttai) and released under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Gradle notices](docs/Gradle-NOTICE.txt), [Apache 2.0 license](docs/Apache-2.0.txt) and the Platform-Tools notices included with the installer.

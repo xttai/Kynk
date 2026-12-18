@@ -4,7 +4,7 @@
 
 用电脑上的键盘和鼠标操作安卓手机或平板。按 **Ctrl + Alt + S** 切到安卓，再按一次回到电脑。操作时请看安卓设备的屏幕，Kynk 不传输画面。
 
-作者 `xuan_` · [MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md)
+作者 [xuan_ (@xttai)](https://github.com/xttai) · [MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md)
 
 新用户默认跟随 Windows 显示语言。中文系统使用简体中文，其他系统使用英文。可在「设置 → 常规 → 显示语言」选择跟随 Windows、简体中文或 English。主界面、系统托盘菜单与控制条使用相同的语言设置。
 

@@ -99,4 +99,8 @@ Select the authorized device in **Devices**, then click **Dashboard → Start co
 - [源码构建 · Build from source](README.en.md#build-from-source) · [开发日志 · Development notes](docs/development.md)
 - [反馈问题 · Report an issue](https://github.com/xttai/Kynk/issues) · [参与贡献 · Contributing](CONTRIBUTING.md)
 
-**Kynk** by **xuan_** · [MIT License](LICENSE)
+## 项目作者 · Author
+
+<a href="https://github.com/xttai"><img src="https://avatars.githubusercontent.com/u/56496851?v=4&amp;s=96" width="48" height="48" align="middle" alt="">　<strong>xuan_</strong> (@xttai)</a>
+
+[所有贡献者 · All contributors](https://github.com/xttai/Kynk/graphs/contributors) · [MIT 许可证 · MIT License](LICENSE)
