@@ -2,19 +2,27 @@
 
 **Kynk — Cross-platform keyboard & mouse sharing**
 
-Kynk 取自 Keyboard + Link，用于 Windows 与 Android 之间的键鼠共享。
+用电脑上的键盘和鼠标操作安卓手机或平板。按 **Ctrl + Alt + S** 切到安卓，再按一次回到电脑。操作时请看安卓设备的屏幕，Kynk 不传输画面。
 
 作者 `xuan_` · [MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md)
 
-**Display language** — On first launch Kynk follows the Windows display language. Chinese variants use Simplified Chinese. Other languages use English. Open **设置 (Settings) → 常规 (General) → 显示语言 / Language** and select **English**. Kynk remembers your choice. To switch back, select **简体中文**.
-
 新用户默认跟随 Windows 显示语言。中文系统使用简体中文，其他系统使用英文。可在「设置 → 常规 → 显示语言」选择跟随 Windows、简体中文或 English。主界面、系统托盘菜单与控制条使用相同的语言设置。
 
-[下载 Windows x64 安装包](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) · [English](README.md) · [查看发布说明](https://github.com/xttai/Kynk/releases/tag/v0.3.6)
+[下载 Windows x64 安装包](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) · [English](README.en.md) · [双语首页](README.md) · [查看发布说明](https://github.com/xttai/Kynk/releases/tag/v0.3.6)
 
 支持 Windows 11 x64 和 Android 11 及以上版本，手机还需支持 UHID 并允许 ADB 调试。
 
+![Kynk 控制台与已连接的安卓设备](docs/screenshots/dashboard-zh.png)
+
 ## 安装 Kynk
+
+1. 在 Windows 电脑上下载上方的安装包。若从发布页下载，请展开 **Assets**，选择以 **setup.exe** 结尾的文件。
+2. 安装包未签名。建议在下载目录打开 PowerShell，执行下方命令，对照发布页的 .sha256 文件。核对后双击安装包，选择有写入权限的目录并完成安装。
+3. 从开始菜单打开 Kynk。首次使用建议先按[USB 连接步骤](README.md#usb)操作，手机端无需安装应用，普通控制无需 Root。
+
+```powershell
+Get-FileHash .\Kynk-0.3.6-windows-x64-setup.exe -Algorithm SHA256
+```
 
 在「设备管理」点击「停止 ADB」可暂停本次运行的设备检测和无线重连。请先停止控制并关闭双向复制粘贴。此操作会断开其他工具共用的 Kynk 内置 ADB 会话，其他目录启动的 ADB 不会被关闭。「启动 ADB」或重新打开软件可恢复检测。
 
@@ -49,6 +57,10 @@ Kynk 取自 Keyboard + Link，用于 Windows 与 Android 之间的键鼠共享�
 在「设置 → 快捷键」设置唯一的双向切换组合，点击「保存快捷键」。旧配置沿用原切换到设备的组合，原返回键不再生效。恢复默认后也要保存。前台控制条位于光标所在显示器的顶部，显示实际设备和切换组合。若新组合注册失败，旧设置保持不变。
 
 点击窗口关闭按钮会停止控制并隐藏至 Windows 通知区域。通过任务栏右下角 ∧ 找到 Kynk 橙色指针图标。Windows 决定它是显示在折叠区还是直接显示在任务栏通知区。左键托盘图标显示主窗口，右键可显示主窗口、控制设备、返回电脑或退出软件。已选择的端点断开后会清空选择。有多个在线端点时，请先选中目标。单个在线端点可直接使用全局快捷键。
+
+| 自定义切换键和安卓导航键 | 选择主题和强调色 |
+| --- | --- |
+| ![快捷键设置](docs/screenshots/shortcuts-zh.png) | ![外观设置](docs/screenshots/appearance-zh.png) |
 
 ## 无线连接
 

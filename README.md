@@ -1,110 +1,102 @@
 # Kynk
 
-**Cross-platform keyboard & mouse sharing**
+**一套键鼠，切换电脑和安卓设备。** 用 Windows 电脑的键盘在平板上写笔记，用鼠标在手机上切换应用。按 **Ctrl + Alt + S** 切到安卓，再按一次回到电脑。
 
-Use your Windows keyboard and mouse on an Android phone or tablet over USB or Wi-Fi. Press **Ctrl + Alt + S** to switch to Android and press it again to return to your PC. Keep the Android screen in view. Kynk sends input without streaming video.
+**One keyboard and mouse for Windows and Android.** Type notes on your tablet or switch apps on your phone using your PC keyboard and mouse. Press **Ctrl + Alt + S** to control Android and press it again to return to Windows.
 
-[**Download Kynk 0.3.6 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.6) · [简体中文](README.zh-CN.md)
+[**下载 Windows 安装包 · Download for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe)　·　[发布说明与校验文件 · Release notes & SHA-256](https://github.com/xttai/Kynk/releases/tag/v0.3.6)
 
-![Kynk dashboard with a wireless Android connection, the Start control button and clipboard sharing turned off](docs/screenshots/dashboard.png)
+[中文使用指南](README.zh-CN.md)　·　[English guide](README.en.md)　·　[安装与连接 · Quick start](#install)　·　[软件截图 · Screenshots](#screenshots)
 
-*Screenshots show version 0.3.4. Version 0.3.6 adds live latency and optional developer settings.*
+![Kynk 0.3.6 控制台，已通过 Wi-Fi 连接平板，可点击开始控制。Kynk dashboard with a tablet connected over Wi-Fi.](docs/screenshots/dashboard-zh.png)
 
-## Before you install
+操作时请看手机或平板的屏幕。Kynk 只传递键鼠输入和你选择共享的文字，不投屏。<br>
+Keep the Android screen in view. Kynk sends keyboard and mouse input, plus text if you enable sharing. It does not mirror the screen.
 
-- **PC** — Windows 11 x64 with the Microsoft Edge WebView2 Runtime.
-- **Phone or tablet** — Android 11 or later with debugging enabled and UHID support. Some manufacturers restrict virtual input devices.
-- **Connection** — A USB data cable or a trusted Wi-Fi network shared by both devices.
+## 主要特点 · Features
 
-Run the Windows installer and choose a writable folder. The installer includes ADB and the Android server. You do not need to install an Android app. If you are upgrading, exit Kynk from the system tray first.
+| | 中文 | English |
+| --- | --- | --- |
+| **USB / Wi-Fi** | 插线自动识别，也可无线配对。下次启动时可自动重连上次的无线设备。 | Detect devices over USB or pair over Wi-Fi. Kynk can reconnect to your last wireless device. |
+| **键鼠切换 · Control** | 从多台设备中选择一台，用同一个快捷键切入和返回。主窗口收进托盘后也能切换。 | Choose a device and switch in either direction with one shortcut, even from the system tray. |
+| **复制粘贴 · Clipboard** | 电脑复制、平板粘贴，反过来也可以。只分享新复制的纯文本，可随时关闭。 | Copy on one device and paste on the other. Sharing is optional and works with newly copied plain text. |
+| **安卓导航 · Navigation** | 用键盘返回、回主页或打开多任务。可自定义导航键和切换键。 | Go back, open Home or view recent apps. Customize the navigation keys and control shortcut. |
+| **界面 · Appearance** | 支持简体中文和英文、深浅主题，还能跟随 Windows 强调色。 | Choose English or Simplified Chinese, light or dark mode, and your Windows accent color. |
 
-To check the download, run the following command in the download folder and compare its output with the SHA-256 file on the release page.
+<a id="install"></a>
+## 安装与连接 · Quick start
 
-```powershell
-Get-FileHash .\Kynk-0.3.6-windows-x64-setup.exe -Algorithm SHA256
-```
+**系统要求**　Windows 11 x64、Microsoft Edge WebView2 运行时，以及支持调试和虚拟键鼠（UHID）的 Android 11 或更高版本设备。<br>
+**Requirements**　Windows 11 x64 with the Microsoft Edge WebView2 Runtime, and Android 11 or later with debugging and virtual keyboard and mouse support (UHID).
 
-## Connect your first device
+### 1. 在电脑上安装 · Install on Windows
 
-### USB
+1. [下载安装包 · Download the installer](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) — `Kynk-0.3.6-windows-x64-setup.exe`<br>
+   从发布页下载时，展开 **Assets**，选择 **setup.exe** 结尾的文件。安装包未签名，建议先[核对 SHA-256](README.zh-CN.md#安装-kynk)。<br>
+   On the release page, expand **Assets** and choose the file ending in **setup.exe**. The installer is unsigned. [Check its SHA-256](README.en.md#before-you-install) before running it.
+2. 双击安装包，选择安装目录，按提示完成安装，然后从开始菜单打开 **Kynk**。升级前请先右键托盘图标退出旧版。<br>
+   Run the installer, choose a folder, finish setup and open **Kynk** from Start. If upgrading, exit the previous version from the tray first.
 
-1. On Android, enable **Developer options → USB debugging**. Connect the device with a data cable and unlock it.
-2. Approve the debugging prompt only if you trust the PC.
-3. Open **Devices** in Kynk and select the authorized device. Choose **Dashboard → Start control**. Wait for the control bar before typing.
+**只需在电脑上安装。** 安装包已含安卓调试工具 ADB 和配套服务，手机无需安装 App，普通控制无需 Root。<br>
+**Install on the PC only.** ADB and the Android server are included. You do not need a phone app or root for normal use.
 
-### Wi-Fi
+<a id="usb"></a>
+### 2. 连接设备 · Connect your device
 
-1. On Android, open **Developer options → Wireless debugging → Pair device with pairing code**. Leave the dialog open.
-2. In Kynk, open **Wireless**. Choose the nearby pairing service or enter the IP address and pairing port. Enter the six-digit code.
-3. Return to the main **Wireless debugging** screen on Android. Connect using the address and **connection port** shown there. This port usually differs from the pairing port.
-4. Select the wireless entry in **Devices**. If both USB and wireless entries appear, choose the wireless one before unplugging the cable.
+首次使用建议选 USB。若找不到「开发者选项」，进入「设置 → 关于手机 / 平板」，连续点按「版本号」7 次。小米设备通常点按「OS 版本」。<br>
+Start with USB. If **Developer options** is hidden, open **Settings → About phone/tablet** and tap **Build number** seven times. On Xiaomi devices, look for **OS version**.
 
-Automatic reconnection remembers the last wireless device. Reconnecting does not take control or enable clipboard sharing. You can turn it off under **Settings → General**.
+**USB 数据线 · USB cable**
 
-## Control and customize
+1. 打开「开发者选项 → USB 调试」，解锁设备，用能传输数据的 USB 线连接电脑。<br>
+   Enable **Developer options → USB debugging**, unlock the device and connect it using a USB data cable.
+2. 在安卓设备上确认调试授权，只允许你信任的电脑。<br>
+   Approve the debugging prompt on Android only if you trust the PC.
 
-| Default shortcut | Action |
+<details>
+<summary><strong>想用 Wi-Fi？展开无线配对步骤 · Prefer Wi-Fi? Show pairing steps</strong></summary>
+
+1. 电脑和安卓设备接入同一可信局域网。在安卓「开发者选项 → 无线调试」中选择「使用配对码配对设备」，保持弹窗打开。<br>
+   Use the same trusted network. On Android, open **Developer options → Wireless debugging → Pair device with pairing code**. Keep the dialog open.
+2. 在 Kynk「无线连接」中选择附近的配对服务，或填写弹窗中的 IP 和配对端口，输入六位配对码。<br>
+   In Kynk **Wireless**, select a nearby pairing service or enter the IP and pairing port from the dialog. Enter the six-digit code.
+3. 配对后返回安卓「无线调试」主页，使用该页的 IP 和**连接端口**连接。它通常与配对端口不同。<br>
+   Return to the main **Wireless debugging** screen and connect using its IP and **connection port**. This usually differs from the pairing port.
+
+</details>
+
+### 3. 开始控制 · Start control
+
+在「设备管理」选择已授权的设备，回到「控制台」点击「开始控制」。等电脑顶部出现控制条后再打字。切换到其他电脑窗口也会释放控制。<br>
+Select the authorized device in **Devices**, then click **Dashboard → Start control**. Wait for the control bar before typing. Switching focus to another Windows app releases control.
+
+| 默认按键 · Default keys | 操作 | Action |
+| --- | --- | --- |
+| **Ctrl + Alt + S** | 切到安卓或返回电脑 | Switch between Android and Windows |
+| F3 | 返回 | Back |
+| F2 / Win + D | 回到主页 | Home |
+| F1 | 打开多任务 | Recent apps |
+| Alt + Tab | 切换安卓应用 | Switch Android apps |
+
+<a id="screenshots"></a>
+## 软件截图 · Screenshots
+
+| 快捷键 · Shortcuts | 外观 · Appearance |
 | --- | --- |
-| Ctrl + Alt + S | Switch between Windows and Android |
-| Win + D | Go to the Android home screen |
-| Alt + Tab | Switch Android apps |
-| F3 | Back |
-| F2 | Home |
-| F1 | Recent apps |
+| ![中文快捷键设置](docs/screenshots/shortcuts-zh.png) | ![中文外观设置](docs/screenshots/appearance-zh.png) |
+| ![English shortcut settings](docs/screenshots/shortcuts.png) | ![English appearance settings](docs/screenshots/appearance.png) |
 
-Upgrading preserves saved shortcuts. To change only the switch key, open **Settings → Shortcuts**, set **Switch control** to **Ctrl + Alt + S**, then select **Save shortcuts**.
+<details>
+<summary>英文控制台 · English dashboard</summary>
 
-These Android shortcuts work while the control bar has focus. Kynk installs a temporary Windows keyboard hook for this session and removes it when control ends. Custom bindings take priority. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally. Change any binding under **Settings → Shortcuts**.
+![English dashboard with a connected tablet and clipboard sharing off](docs/screenshots/dashboard.png)
 
-| Customize keyboard shortcuts | Choose a theme and accent color |
-| --- | --- |
-| ![Shortcut editor with four configurable bindings](docs/screenshots/shortcuts.png) | ![Appearance settings with system theme and accent colors](docs/screenshots/appearance.png) |
+</details>
 
-- **Clipboard** — Turn on **Share clipboard** on the dashboard to share newly copied plain text in both directions. Leave it off when copying passwords or verification codes.
-- **Language** — Kynk follows the Windows display language on first launch. Chinese variants use Simplified Chinese. Other languages use English. Override this under **Settings → General → Display language**.
-- **Tray** — Start at sign-in and close to tray are independent options. Right-click the tray icon to exit completely.
-- **Latency** — The dashboard shows the latest heartbeat round trip (RTT) while an input channel is open. A dash means no fresh sample is available. This measures the connection, not screen response time.
+## 帮助与开发 · Help and development
 
-### Optional experiments
+- [中文指南与故障排查](README.zh-CN.md) · [English guide and troubleshooting](README.en.md#troubleshooting)
+- [源码构建 · Build from source](README.en.md#build-from-source) · [开发日志 · Development notes](docs/development.md)
+- [反馈问题 · Report an issue](https://github.com/xttai/Kynk/issues) · [参与贡献 · Contributing](CONTRIBUTING.md)
 
-Enable **Settings → General → Developer mode** to see **Settings → Control → Experiments**. Turning Developer mode off disables both options.
-
-- **Fast switching** keeps a virtual keyboard and mouse connected between sessions. This may increase battery use and affect the on-screen keyboard.
-- **Low-latency Wi-Fi (Root)** temporarily disables Wi-Fi power saving on compatible rooted Android devices during wireless control. Kynk checks the original state and attempts to restore it when you return or the device stops receiving keepalives for about three seconds. USB and ordinary wireless control do not require root.
-
-Both options default to off. Root access is granted to the Android ADB shell. Use it only on a trusted computer and network. The device must support su, iw, flock and wlan0. If the root process is forcibly killed or the driver fails, check the power setting manually. See the [recovery instructions](docs/development.md).
-
-## Troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| No USB device | Try a data cable, check the ADB driver in Device Manager and confirm the prompt on Android. |
-| Wireless pairing works but connection fails | Check the connection port again. If discovery is blocked, enter the address manually. |
-| A key produces the wrong character | Check the physical keyboard layout and input method on Android. |
-| The switch shortcut has no effect | Select an authorized device and check for a shortcut conflict in Settings. |
-
-Use paired wireless debugging on trusted networks. Legacy TCP ADB can be unencrypted. **Devices → Stop ADB** can interrupt other tools using the bundled ADB server. Stop control and clipboard sharing first.
-
-To uninstall, open **Windows Settings → Apps → Installed apps**. By default Kynk keeps your preferences. Select the data removal option for a fresh start.
-
-## Build from source
-
-Kynk uses Rust, Tauri 2, React and TypeScript on Windows. A Kotlin server runs temporarily through ADB on Android.
-
-Use PowerShell 7 on Windows x64 with Git, stable Rust MSVC and rustfmt, Visual Studio 2022 C++ tools, Windows SDK, WebView2, Node.js 24, npm 11 and NSIS 3. Set JAVA_HOME to JDK 17 and ANDROID_HOME to an Android SDK with Platform 34, Build Tools 34.0.0 and Platform-Tools.
-
-```powershell
-git clone https://github.com/xttai/Kynk.git
-cd Kynk
-./scripts/verify.ps1 -Target Windows
-./scripts/verify.ps1 -Target Android
-./scripts/package.ps1 -MakeNsis 'C:\Program Files (x86)\NSIS\makensis.exe'
-```
-
-The debug executable is in **target/debug** alongside **kynk-server.apk**. The installer and checksum are in **dist**. The first build downloads dependencies. Hardware tests require an authorized device and are excluded from the default test run.
-
-[Development guide (Chinese)](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/xttai/Kynk/issues)
-
-## License
-
-Kynk is developed by **xuan_** and released under the [MIT License](LICENSE). Third-party components retain their own licenses. See the [Gradle notices](docs/Gradle-NOTICE.txt), [Apache 2.0 license](docs/Apache-2.0.txt) and the Platform-Tools notices included with the installer.
+**Kynk** by **xuan_** · [MIT License](LICENSE)
