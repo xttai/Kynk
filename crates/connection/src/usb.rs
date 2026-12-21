@@ -8,8 +8,8 @@ use tokio::{
 };
 
 pub enum Report {
+    Check(tokio::sync::oneshot::Sender<()>),
     Activate(bool, tokio::sync::oneshot::Sender<()>),
-    Wake,
     Release,
     Mouse([u8; 7]),
     Keyboard([u8; 8]),
@@ -74,8 +74,10 @@ pub async fn run_measured(
         socket.set_nodelay(true)?;
         let mut stream = Stream { socket, id, seq: 0 };
         stream.socket.write_all(auth.as_bytes()).await?;
+        // An older server creates devices as soon as it sees 'R' (RINP).
+        // Select the explicit-activation mode before sending any frame.
+        stream.socket.write_all(b"I\x01").await?;
         timeout(Duration::from_secs(3), stream.ping()).await??;
-        tokio::time::sleep(Duration::from_millis(450)).await;
         ready();
         pump(stream, queue, observe).await
     })
@@ -96,6 +98,7 @@ async fn pump(
     let mut reply = [0; 32];
     let mut used = 0;
     let mut next = None;
+    let mut active = false;
     loop {
         let deadline = pending.map_or_else(Instant::now, |(_, start): (u64, Instant)| {
             start + Duration::from_millis(900)
@@ -120,34 +123,53 @@ async fn pump(
                 pending=Some((stream.seq,start));
                 continue;
             },
-            _=std::future::ready(()), if next.is_some() && !(pending.is_some() && matches!(next,Some(Report::Activate(..))))=>next.take(),
+            _=std::future::ready(()), if next.is_some() && !(pending.is_some() && matches!(next,Some(Report::Activate(..) | Report::Check(_))))=>next.take(),
             item=queue.recv(), if next.is_none()=>item
         };
+        if pending.is_some() && matches!(msg, Some(Report::Activate(..) | Report::Check(_))) {
+            next = msg;
+            continue;
+        }
+        if let Some(Report::Check(ack)) = msg {
+            if !ack.is_closed() {
+                let start = Instant::now();
+                timeout(Duration::from_millis(900), stream.ping()).await??;
+                observe(start.elapsed());
+                let _ = ack.send(());
+            }
+            continue;
+        }
         if let Some(Report::Activate(wake, ack)) = msg {
             if ack.is_closed() {
                 continue;
             }
-            if pending.is_some() {
-                next = Some(Report::Activate(wake, ack));
+            timeout(Duration::from_millis(300), stream.send(9, &[])).await??;
+            // The following pong also confirms Android has opened the devices.
+            // Do not count device registration time as network latency.
+            timeout(Duration::from_millis(1200), stream.ping()).await??;
+            if ack.send(()).is_err() {
+                // Focus was lost during registration. Discard queued reports
+                // and never wake the device for a cancelled session.
+                timeout(Duration::from_millis(300), stream.send(8, &[])).await??;
                 continue;
             }
+            active = true;
             if wake {
                 timeout(Duration::from_millis(300), stream.send(7, &[])).await??;
             }
-            let start = Instant::now();
-            timeout(Duration::from_millis(900), stream.ping()).await??;
-            observe(start.elapsed());
-            let _ = ack.send(());
+            continue;
+        }
+        if !active && !matches!(msg, None | Some(Report::Stop)) {
             continue;
         }
         if let Some(Report::Mouse(ref mut data)) = msg {
             // Never delay an event to form a batch. Only drain an existing backlog.
             for _ in 0..31 {
                 let Ok(item) = queue.try_recv() else { break };
-                if let Report::Mouse(other) = &item {
-                    if merge_motion(data, other) {
-                        continue;
-                    }
+                if let Report::Mouse(other) = &item
+                    && merge_motion(data, other)
+                {
+                    continue;
                 }
                 next = Some(item);
                 break;
@@ -157,10 +179,12 @@ async fn pump(
             Some(Report::Mouse(b)) => (3, b),
             Some(Report::Keyboard(b)) => (4, b),
             Some(Report::Navigation(b)) => (6, b),
-            Some(Report::Wake) => (7, &[]),
-            Some(Report::Release) => (8, &[]),
+            Some(Report::Release) => {
+                active = false;
+                (8, &[])
+            }
             Some(Report::Stop) | None => (5, &[]),
-            Some(Report::Activate(..)) => unreachable!(),
+            Some(Report::Activate(..) | Report::Check(_)) => unreachable!(),
         };
         timeout(Duration::from_millis(300), stream.send(kind, buf)).await??;
         if kind == 5 {

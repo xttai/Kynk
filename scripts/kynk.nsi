@@ -129,6 +129,19 @@ Function .onInit
     MessageBox MB_OK "$(Need64)" /SD IDOK
     Abort
   ${EndIf}
+  ; When launched from About, allow the existing client to finish its
+  ; normal shutdown. Never terminate the process or skip the tray check.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATEPID=" $1
+  ${IfNot} ${Errors}
+    System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p.r2'
+    ${If} $2 != 0
+      System::Call 'kernel32::WaitForSingleObject(p r2, i 12000)'
+      System::Call 'kernel32::CloseHandle(p r2)'
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
   !insertmacro CheckRunning
   ReadRegStr $0 HKCU "${UNKEY}" "InstallLocation"
   ${If} $0 != ""

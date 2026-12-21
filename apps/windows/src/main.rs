@@ -3,25 +3,29 @@ mod adb_service;
 mod control;
 mod copy_text;
 mod popup;
+mod updates;
 
 #[tauri::command]
 fn open_project() -> Result<(), &'static str> {
+    open_github(windows_sys::w!("https://github.com/xttai/Kynk"))
+}
+
+#[tauri::command]
+fn open_releases() -> Result<(), &'static str> {
+    open_github(windows_sys::w!(
+        "https://github.com/xttai/Kynk/releases/latest"
+    ))
+}
+
+fn open_github(url: *const u16) -> Result<(), &'static str> {
     use std::ptr::{null, null_mut};
     use windows_sys::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         w,
     };
-    // Only open this fixed HTTPS destination. No command or URL comes from the webview.
-    let result = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            w!("open"),
-            w!("https://github.com/xttai/Kynk"),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        )
-    };
+    // Both callers supply constant GitHub URLs. No command or URL comes from the webview.
+    let result =
+        unsafe { ShellExecuteW(null_mut(), w!("open"), url, null(), null(), SW_SHOWNORMAL) };
     if result as isize <= 32 {
         return Err("无法打开默认浏览器，请检查 Windows 默认应用设置。");
     }
@@ -256,6 +260,7 @@ fn main() {
             #[cfg(not(debug_assertions))]
             let root = app.path().app_config_dir()?;
             app.manage(copy_text::CopyState::default());
+            app.manage(updates::Updates::default());
             app.manage(Preferences::open(root.join("settings.json"))?);
             rustinput_input::set_english(
                 app.state::<Preferences>()
@@ -270,12 +275,11 @@ fn main() {
                 .to_owned();
             app.manage(control::Control {
                 wifi_state: Default::default(),
-                last_return: Default::default(),
+                switch: Default::default(),
                 root: bin.clone(),
                 settings: root.clone(),
                 quitting: Default::default(),
                 message: Default::default(),
-                running: Default::default(),
                 cancel: Default::default(),
             });
             tauri::async_runtime::spawn(monitor.run(bin, root.clone()));
@@ -296,6 +300,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_project,
+            open_releases,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
             link::input_options,
             startup::autostart,
             language,

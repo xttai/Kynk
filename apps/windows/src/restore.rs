@@ -174,11 +174,10 @@ pub async fn run(app: AppHandle) {
                 if !monitor.suspended()
                     && monitor.snapshot().selected == snapshot.selected
                     && !state.paused.load(Acquire)
+                    && let Err(e) = remember(&app, d).await
                 {
-                    if let Err(e) = remember(&app, d).await {
-                        app.state::<Control>()
-                            .notice(format!("无法记忆无线设备：{e}"));
-                    }
+                    app.state::<Control>()
+                        .notice(format!("无法记忆无线设备：{e}"));
                 }
             }
             seen = snapshot.selected;

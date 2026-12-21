@@ -1,10 +1,10 @@
-# Kynk
+# Kynk 0.3.7
 
 **Cross-platform keyboard & mouse sharing**
 
 Use your Windows keyboard and mouse on an Android phone or tablet over USB or Wi-Fi. Press **Ctrl + Alt + S** to switch to Android and press it again to return to your PC. Keep the Android screen in view. Kynk sends input without streaming video.
 
-[**Download Kynk 0.3.6 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.6/Kynk-0.3.6-windows-x64-setup.exe) · [Release notes and checksum](https://github.com/xttai/Kynk/releases/tag/v0.3.6) · [简体中文](README.zh-CN.md)
+[**Download Kynk 0.3.7 for Windows x64**](https://github.com/xttai/Kynk/releases/download/v0.3.7/Kynk-0.3.7-windows-x64-setup.exe) · [Release notes and checksums](https://github.com/xttai/Kynk/releases/tag/v0.3.7) · [简体中文](README.zh-CN.md)
 
 ![Kynk dashboard with a wireless Android connection, the Start control button and clipboard sharing turned off](docs/screenshots/dashboard.png)
 
@@ -21,8 +21,14 @@ Run the Windows installer and choose a writable folder. The installer includes A
 To check the download, run the following command in the download folder and compare its output with the SHA-256 file on the release page.
 
 ```powershell
-Get-FileHash .\Kynk-0.3.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Kynk-*-windows-x64-setup.exe -Algorithm SHA256
 ```
+
+## Update from GitHub
+
+Open **About → Check for updates** to look for a newer stable release. Kynk checks only when asked. **Release notes** opens the [GitHub release page](https://github.com/xttai/Kynk/releases/latest).
+
+Choose **Download update**. Kynk checks the file size, the SHA-256 file and the digest when supplied by GitHub. Stop control and clipboard sharing, then select **Exit and install** to launch setup. The installer is unsigned. A checksum cannot verify the publisher's identity. If the check fails, you can download the installer from the release page.
 
 ## Connect your first device
 
@@ -43,6 +49,12 @@ Automatic reconnection remembers the last wireless device. Reconnecting does not
 
 ## Control and customize
 
+In 0.3.7, Android adds the virtual keyboard and mouse only after you start control with the shortcut, dashboard or tray menu and the control bar takes focus. Returning to Windows or losing focus removes the devices. **Dashboard → Mouse and keyboard** shows the last control request source until you quit Kynk. A request may have been cancelled before Android received it.
+
+**Settings → Control → Return to PC when idle** is on by default with a five-minute timeout. Choose a preset or select **Custom…** and enter 10 to 7200 whole seconds. Turning the option off preserves your timeout. PC keyboard input, mouse movement, clicks and scrolling restart the timer. Holding a key or dragging keeps the session active. Touching the tablet directly does not reset the timer.
+
+When you switch back or the idle timer expires, you can use your keyboard and mouse on Windows immediately. The control bar slides off the top of the screen. If animations are off in Kynk or Windows, the bar disappears immediately.
+
 | Default shortcut | Action |
 | --- | --- |
 | Ctrl + Alt + S | Switch between Windows and Android |
@@ -51,10 +63,15 @@ Automatic reconnection remembers the last wireless device. Reconnecting does not
 | F3 | Back |
 | F2 | Home |
 | F1 | Recent apps |
+| F4 | Open Quick Settings. Press again to close. |
+| F5 / F6 | Lower / raise volume |
+| F7 / F8 | Lower / raise screen brightness |
 
-Upgrading preserves saved shortcuts. To change only the switch key, open **Settings → Shortcuts**, set **Switch control** to **Ctrl + Alt + S**, then select **Save shortcuts**.
+Version 0.3.7 changes the input handshake. Use the full installer to update the Windows executable and `kynk-server.apk` together. Hold a volume or brightness key to repeat. On some devices the brightness keys turn off adaptive brightness.
 
-These Android shortcuts work while the control bar has focus. Kynk installs a temporary Windows keyboard hook for this session and removes it when control ends. Custom bindings take priority. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally. Change the control switch and the three navigation keys under **Settings → Shortcuts**.
+Upgrading preserves saved shortcuts. If a new default is already in use, Kynk adds a modifier to the new shortcut. Check or change the assigned keys in **Settings → Shortcuts**. To reset just the switch key, set **Switch control** to **Ctrl + Alt + S**, then select **Save shortcuts**.
+
+These Android shortcuts work while the control bar has focus. Kynk installs a temporary Windows keyboard hook for this session and removes it when control ends. Custom bindings take priority. Changing focus away from the control bar returns input to Windows. Some Windows system shortcuts may still run locally.
 
 | Customize keyboard shortcuts | Choose a theme and accent color |
 | --- | --- |
@@ -69,7 +86,7 @@ These Android shortcuts work while the control bar has focus. Kynk installs a te
 
 Enable **Settings → General → Developer mode** to see **Settings → Control → Experiments**. Turning Developer mode off disables both options.
 
-- **Fast switching** keeps a virtual keyboard and mouse connected between sessions. This may increase battery use and affect the on-screen keyboard.
+- **Quick switch** keeps the communication channel ready between sessions. The virtual keyboard and mouse disconnect when you return to your PC. The idle connection may use extra power.
 - **Low-latency Wi-Fi (Root)** temporarily disables Wi-Fi power saving on compatible rooted Android devices during wireless control. Kynk checks the original state and attempts to restore it when you return or the device stops receiving keepalives for about three seconds. USB and ordinary wireless control do not require root.
 
 Both options default to off. Root access is granted to the Android ADB shell. Use it only on a trusted computer and network. The device must support su, iw, flock and wlan0. If the root process is forcibly killed or the driver fails, check the power setting manually. See the [recovery instructions](docs/development.md).

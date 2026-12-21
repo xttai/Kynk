@@ -2,10 +2,12 @@ import {English,useText} from './i18n'
 import {Appearance,useAppearance} from './Appearance'
 import {Shortcuts,display,type KeyState} from './Shortcuts'
 import {Wireless} from './Wireless'
+import {Updates,useUpdates} from './Updates'
 import {useEffect, useLayoutEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {invoke} from '@tauri-apps/api/core'
 import {links,states,modes,type Device,type Snapshot} from './Devices'
+import {version as appVersion} from '../package.json'
 import './theme.css'
 import './motion.css'
 import type {CSSProperties} from 'react'
@@ -37,18 +39,52 @@ function Diagram({connected,active=false}:{connected:boolean,active?:boolean}){
   </svg>
 }
 
-type InputOptions={developer:boolean,quick:boolean,wake:boolean,root_wifi:boolean}
+type InputOptions={developer:boolean,quick:boolean,wake:boolean,root_wifi:boolean,idle_return:boolean,idle_seconds:number}
 type InputState=[InputOptions,boolean]
+const idleTimes=[10,30,60,120,180,300,600,900,1800,3600,7200]
+
+function IdleTime({seconds,disabled,save}:{seconds:number,disabled:boolean,save:(seconds:number)=>void}){
+  const t=useText()
+  const [draft,setDraft]=useState<string>()
+  const choices=idleTimes.includes(seconds)?idleTimes:[seconds,...idleTimes]
+  return <>
+    <label className="row"><Icon name="pc"/><div>{t('空闲时长')}</div>
+      <select aria-label={t('空闲时长')} disabled={disabled} value={draft===undefined?seconds:'custom'}
+        onChange={e=>{
+          const value=e.target.value
+          if(value==='custom'){setDraft(String(seconds));return}
+          setDraft(undefined)
+          save(Number(value))
+        }}>
+        {choices.map(n=><option key={n} value={n}>{n%60===0?n/60+' '+t('分钟'):n+' '+t('秒')}</option>)}
+        <option value="custom">{t('自定义时长…')}</option>
+      </select>
+    </label>
+    {draft!==undefined&&<form className="row idle-time" onSubmit={e=>{
+      e.preventDefault()
+      if(disabled)return
+      save(Number(draft))
+      setDraft(undefined)
+    }}>
+      <label htmlFor="idle-seconds">{t('自定义秒数')}<small>{t('10 至 7200 秒')}</small></label>
+      <input id="idle-seconds" aria-label={t('自定义秒数')} type="number" min={10} max={7200} step={1} required autoFocus
+        disabled={disabled} value={draft} onChange={e=>setDraft(e.target.value)}/>
+      <button type="submit" disabled={disabled}>{t('应用')}</button>
+      <button type="button" onClick={()=>setDraft(undefined)}>{t('取消')}</button>
+    </form>}
+  </>
+}
 type Language='system'|'zh-CN'|'en'
 type LanguageState=[Language,boolean]
 function App({mode,english,changeLanguage}:{mode:Language,english:boolean,changeLanguage:(value:Language)=>Promise<void>}){
   const [savingLanguage,setSavingLanguage]=useState(false)
   const t=useText()
   const theme=useAppearance()
+  const updates=useUpdates()
   const [page,setPage]=useState(0)
   const [group,setGroup]=useState('常规')
-  const [[options,prepared],setInput]=useState<InputState>([{quick:false,wake:true,developer:false,root_wifi:false},false])
-  const {quick,wake,developer,root_wifi}=options
+  const [[options,prepared],setInput]=useState<InputState>([{quick:false,wake:true,developer:false,root_wifi:false,idle_return:true,idle_seconds:300},false])
+  const {quick,wake,developer,root_wifi,idle_return,idle_seconds}=options
   const [savingInput,setSavingInput]=useState(false)
   function updateInput(next:Partial<InputOptions>){
     setSavingInput(true)
@@ -59,6 +95,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const [error,setError]=useState('')
   const [bindings,setBindings]=useState<KeyState>()
   const [wifiState,setWifiState]=useState<string|null>(null)
+  const [lastRequest,setLastRequest]=useState<string|null>(null)
   const [rtt,setRtt]=useState<[string,number]|null>(null)
   const [busy,setBusy]=useState(false)
   const [reconnect,setReconnect]=useState<boolean>()
@@ -130,9 +167,9 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
     }
     async function actionStatus(){
       try{
-        const [s,[running,notice,latency,power]]=await Promise.all([invoke<Snapshot>('adb_status'),invoke<[boolean,string|null,[string,number]|null,string|null]>('control_status')])
+        const [s,[running,notice,latency,power,source]]=await Promise.all([invoke<Snapshot>('adb_status'),invoke<[boolean,string|null,[string,number]|null,string|null,string|null]>('control_status')])
         const [sync,restore,input]=await Promise.all([invoke<number>('copy_text',{change:null,key:null}),invoke<[string,string,string]>('restore_status'),invoke<InputState>('input_options',{change:null})])
-        if(live){setInput(input);setRestore(restore);setCopy(sync);setData(s);setBusy(running);setRtt(latency);setWifiState(power);if(notice)setError(notice)}
+        if(live){setInput(input);setRestore(restore);setCopy(sync);setData(s);setBusy(running);setRtt(latency);setWifiState(power);setLastRequest(source);if(notice)setError(notice)}
       }
       catch(e){if(live)setError(String(e))}
     }
@@ -163,29 +200,34 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       <div className="brand">Kynk</div>
       <nav style={{'--index':page} as CSSProperties}>{nav.map((n,index)=><button key={n} aria-current={page===index} onClick={()=>{setError('');setPage(index)}}>
         <Icon name={index===0?'home':index===1?'phone':index===2?'wifi':index===3?'settings':'help'}/>{t(n)}</button>)}</nav>
-      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk 0.3.6</small></div>
+      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk {appVersion}</small></div>
     </aside>
     <article><div key={page} className="page">
       <header><h1>{t(nav[page])}</h1>{page<3&&<button disabled={busy||switching||(paused&&page!==2)} onClick={page===2?()=>setPage(1):refresh} title={page===2?t("查看设备"):t("重新检测 ADB")}>{page===2?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
       {(error||data?.error)&&<div role="alert">{t(error||data?.error)}</div>}
       {page===0&&<>
         <section className="hero">
-          <div><span className="status"><span className={'dot '+(canStart?'ok':'')}/>{busy?t('正在切换或控制设备'):canStart?t(links[target.transport])+(quick&&prepared?t(' · 快速切换就绪'):t(' 已连接')):t('等待选择设备')}</span>
+          <div><span className="status"><span className={'dot '+(canStart?'ok':'')}/>{busy?t('正在切换或控制设备'):canStart?t(links[target.transport])+t(' 已连接')+t(' · 键鼠在电脑'):t('等待选择设备')}</span>
           <h2>{target?label(target):available.length>1?t('请选择设备'):t('连接 Android 设备')}</h2>
           <p>{target?`Android ${target.release??'—'}　·　API ${target.sdk??'—'}　·　${t(links[target.transport])}`:t('使用 USB 数据线或通过无线调试连接设备。')}</p>
-          {busy?<button className="primary" onClick={()=>void action(()=>invoke('stop_control'))}>{t("停止控制")}</button>:
-          canStart?<button className="primary" onClick={()=>void start()}><Icon name="play"/>{t("开始控制")}</button>:
+          {busy?<button key="stop" className="primary" onClick={()=>void action(()=>invoke('stop_control'))}>{t("停止控制")}</button>:
+          canStart?<button key="start" className="primary"
+            onKeyDown={e=>{if(e.repeat&&e.key==='Enter')e.preventDefault()}}
+            onClick={e=>{e.currentTarget.blur();void start()}}><Icon name="play"/>{t("开始控制")}</button>:
           <button className="primary" onClick={()=>setPage(1)}>{t("查看设备")}</button>}
           </div><Diagram connected={!!canStart} active={busy}/>
         </section>
         <div className="telemetry" aria-label={t("连接诊断")}>
           <div>{t("设备通道")}<strong>{canStart?t(links[target.transport]):t('离线')}</strong></div>
-          <div>{t("输入通道")}<strong>{busy?t('切换或控制中'):prepared?t('就绪'):t('按需建立')}</strong></div>
+          <div>{t("输入通道")}<strong>{busy?t('切换或控制中'):quick&&prepared?t('快速切换就绪'):t('按需建立')}</strong></div>
           <div title={t("输入通道建立后显示最近一次心跳往返时间")}>{t("实时延迟")} · RTT<strong>{rtt&&canStart&&target&&rtt[0]===keyOf(target)?rtt[1].toFixed(1)+" ms":"—"}</strong></div>
           <div>{t("协议")}<strong>UHID · v{version??'—'}</strong></div>
         </div><h3>{t("控制与同步")}</h3>
         <section>
-          <div className="row"><Icon name="mouse"/><div>{t("鼠标与键盘")}<small>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</small></div><span className="tag">{canStart?t(links[target.transport])+' · ':''}UHID</span></div>
+          <div className="row"><Icon name="mouse"/><div>{t("鼠标与键盘")}
+            <small>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</small>
+            {lastRequest&&<small>{t('上次控制请求')} · {t(lastRequest)}</small>}
+          </div><span className="tag">{canStart?t(links[target.transport])+' · ':''}UHID</span></div>
           {developer&&root_wifi&&target?.transport==='Wireless'&&<div className="row"><Icon name="settings"/><div>{t("无线低延迟模式（Root）")}</div><span className="tag">{t(wifiState??"切入时检查")}</span></div>}
           <div className="row"><Icon name="key"/><div>{t("切换控制权")}<small>{bindings?.[1]?t('按一次控制设备，再按一次返回电脑。'):t('请在设置中配置全局快捷键')}</small></div><kbd>{bindings?display(bindings[0].device):'—'}</kbd></div>
           {copySwitch}
@@ -232,6 +274,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       </>}
       {page===4&&<>
         <section className="hero"><div><h2>Kynk</h2><p>Cross-platform keyboard &amp; mouse sharing</p><p>{t("Keyboard + Link · Windows 与 Android 键鼠共享")}</p></div><Diagram connected={true}/></section>
+        <Updates state={updates} blocked={busy||copy!==0||switching}/>
         <h3>{t("应用信息")}</h3><section>
           <div className="row"><div>{t("作者")}</div><strong>xuan_</strong></div>
           <button className="row" title={t("在默认浏览器中打开")} onClick={()=>void action(()=>invoke('open_project'))}>
@@ -240,7 +283,6 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
               <path d="M6 3H2.5v10.5H13V10M7 9l6.5-6.5M8.5 2.5h5v5"/>
             </svg>
           </button>
-          <div className="row"><div>{t("版本")}</div>0.3.6</div>
           <div className="row"><div>{t("通信协议")}</div>v{version??'—'}</div>
         </section>
       </>}
@@ -288,13 +330,18 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
 
             <label className="row"><Icon name="phone"/><div>{t("切入时唤醒屏幕")}<small>{t("仅切换到 Android 时发送唤醒键。锁屏仍需手动解锁。")}</small></div>
               <input type="checkbox" role="switch" checked={wake} disabled={savingInput||busy} onChange={e=>updateInput({wake:e.target.checked})}/></label>
+            <label className="row"><Icon name="mouse"/><div>{t('空闲时自动返回电脑')}
+              <small>{t('控制安卓时，键鼠在设定时间内没有操作就自动切回 Windows。按住按键或拖动时不会切回。')}</small></div>
+              <input type="checkbox" role="switch" aria-label={t('空闲时自动返回电脑')} checked={idle_return}
+                disabled={savingInput||busy} onChange={e=>updateInput({idle_return:e.target.checked})}/></label>
+            {idle_return&&<IdleTime seconds={idle_seconds} disabled={savingInput||busy} save={idle_seconds=>updateInput({idle_seconds})}/>}
           </section>
           {developer&&<>
           <h3>{t("实验性选项")}</h3>
           <section>
             <label className="row"><Icon name="mouse"/><div>{t("无线低延迟模式（Root）")} <span className="experimental">{t("实验性")}</span><small>{t("仅在无线控制时通过 su 暂时关闭 wlan0 省电。返回或断线后尝试恢复。可能增加耗电，仅在可信设备上授权。")}</small></div>
               <input type="checkbox" role="switch" checked={root_wifi} disabled={savingInput||busy} onChange={e=>updateInput({root_wifi:e.target.checked})}/></label>
-            <label className="row"><Icon name="mouse"/><div>{t("快速切换")} <span className="experimental">{t("实验性")}</span><small>{t("为当前设备预连接一次。断开后等待手动切入。保持虚拟键鼠连接可能增加耗电或影响软键盘。")}</small></div>
+            <label className="row"><Icon name="mouse"/><div>{t("快速切换")} <span className="experimental">{t("实验性")}</span><small>{t("提前建立通信通道，可能增加耗电。开始控制时才接入键鼠，返回电脑时断开键鼠。")}</small></div>
               <input type="checkbox" role="switch" checked={quick} disabled={savingInput||busy} onChange={e=>updateInput({quick:e.target.checked})}/></label>
           </section></>}
           <h3>{t("复制与粘贴")}</h3><section>{copySwitch}</section>

@@ -11,6 +11,8 @@ pub struct InputOptions {
     pub developer: bool,
     pub quick: bool,
     pub wake: bool,
+    pub idle_return: bool,
+    pub idle_seconds: u32,
     pub root_wifi: bool,
 }
 impl Preferences {
@@ -33,11 +35,19 @@ impl Preferences {
             .lock()
             .map_err(|_| io::Error::other("settings unavailable"))?;
         if let Some(options) = change {
+            if !rustinput_config::IDLE_SECONDS.contains(&options.idle_seconds) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "空闲时长应在 10 秒到 120 分钟之间",
+                ));
+            }
             let mut next = current.clone();
             next.developer = options.developer;
             next.quick_switch = options.developer && options.quick;
             next.root_wifi = options.developer && options.root_wifi;
             next.wake_screen = options.wake;
+            next.idle_return = options.idle_return;
+            next.idle_seconds = options.idle_seconds;
             next.save(&self.path)?;
             *current = next;
         }
@@ -45,6 +55,8 @@ impl Preferences {
             developer: current.developer,
             quick: current.developer && current.quick_switch,
             wake: current.wake_screen,
+            idle_return: current.idle_return,
+            idle_seconds: current.idle_seconds,
             root_wifi: current.developer && current.root_wifi,
         })
     }

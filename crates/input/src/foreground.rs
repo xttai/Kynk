@@ -17,6 +17,7 @@ pub(super) struct Key {
 struct Session {
     window: HWND,
     pressed: [bool; 256],
+    repeat_keys: [u16; 4],
     pending: VecDeque<Key>,
     failed: bool,
 }
@@ -24,7 +25,15 @@ thread_local! {static SESSION:RefCell<Option<Session>>=const{RefCell::new(None)}
 
 pub(super) struct Keyboard(HHOOK);
 impl Keyboard {
-    pub fn attach(window: HWND) -> Result<Self, &'static str> {
+    pub fn any_held(&self) -> bool {
+        SESSION.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|s| s.pressed.contains(&true))
+        })
+    }
+
+    pub fn attach(window: HWND, repeat_keys: [u16; 4]) -> Result<Self, &'static str> {
         // LowLevelKeyboardProc runs on this same message-pumping thread.
         let hook = unsafe {
             SetWindowsHookExW(
@@ -41,6 +50,7 @@ impl Keyboard {
             *slot.borrow_mut() = Some(Session {
                 window,
                 pressed: [false; 256],
+                repeat_keys,
                 pending: VecDeque::with_capacity(32),
                 failed: false,
             })
@@ -92,7 +102,8 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if !down && !*held {
                 return false;
             }
-            if down && *held {
+            // Only the volume and brightness bindings can use Windows auto-repeat.
+            if down && *held && !s.repeat_keys.contains(&(k.vkCode as u16)) {
                 return true;
             }
             let key = Key {

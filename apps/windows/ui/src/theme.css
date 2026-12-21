@@ -54,6 +54,14 @@ section,details,[role=alert]{border:1px solid var(--line);background:var(--surfa
 .row+.row,.detail{border-top:1px solid var(--line)}
 .row>div{flex:1;overflow-wrap:anywhere}
 .row>i:first-child{font-size:20px;width:23px;text-align:center}
+.update-title{display:flex;align-items:center;justify-content:space-between}
+.update-title button{padding:3px 0 3px 8px;border:none;background:transparent;font-size:13px;color:var(--accent);gap:5px}
+.update-title button:hover{text-decoration:underline}
+.update-title i{font-size:12px}
+.updates{position:relative}
+.updates .primary{margin:0;min-width:112px;padding:8px 16px}
+.updates progress{position:absolute;bottom:0;left:0;width:100%;height:3px;accent-color:var(--accent)}
+@media(max-width:800px){.updates .row{gap:10px}.updates .primary{padding-inline:10px;max-width:42%}}
 kbd{padding:3px 10px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font:13px "Segoe UI",sans-serif}
 .note{gap:9px;margin-top:17px;align-items:flex-start}
 .device,details,.empty,section+p{margin-top:16px}
@@ -73,22 +81,20 @@ input[type=checkbox]:checked:before{background:var(--ink);transform:translateX(2
 @media(max-width:850px){main{grid-template-columns:166px minmax(0,1fr)}aside{padding-inline:8px}.hero{padding:18px}.tag{display:none}.row{padding:13px 16px}}
 @media(forced-colors:active){input{appearance:auto} button{border:1px solid ButtonText}}
 
-.split,.keyline,form,.feedback{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.split,form,.feedback{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .split,.feedback{justify-content:space-between}
-.fields,.binding,.feedback,.empty{margin:0;padding:16px 20px}
-.fields form,.keyline{margin-top:12px}
-.binding+.binding,.binding+.actions{border-top:1px solid var(--line)}
+.fields,.feedback,.empty{margin:0;padding:16px 20px}
+.fields form{margin-top:12px}
 form input,select{font:inherit;background:var(--bg);color:inherit;padding:7px 10px;border:1px solid var(--line);border-bottom-color:var(--sub);border-radius:4px;min-width:0}
 form input{flex:1;min-width:144px}
 form input.pin{max-width:126px;min-width:90px}
+.idle-time{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0}
+.idle-time label{flex:1;min-width:105px}
+.idle-time input{min-width:85px;max-width:110px}
 form .primary,.actions .primary{margin:0;min-width:94px}
-.keyline button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent),transparent 88%)}
-.keyline button{padding:6px 13px}
-.keyline select{min-width:108px}
 .actions>div,.feedback{font-size:13px;color:var(--sub)}
 .feedback{margin-top:14px;background:var(--surface);border-radius:6px}
 .device .row+.row{border-top:1px solid var(--line)}
-@media(max-width:840px){.keyline{gap:6px}.keyline button{padding-inline:9px}}
 
 .tabs{display:flex;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:9px}
 .tabs button{flex:1;border:1px solid transparent;background:transparent;padding:6px 9px;color:var(--sub);position:relative}
@@ -99,11 +105,67 @@ form .primary,.actions .primary{margin:0;min-width:94px}
 .nearby h3 span{display:inline-block;margin-left:5px;padding:1px 8px;font-size:13px;border-radius:10px;background:var(--surface);color:var(--sub)}
 .manual{margin:24px 0 10px;width:min(100%,310px)}
 .network-hint{margin-top:10px}
-.binding{padding:12px 18px}
-.binding .keyline{margin-top:8px}
-.binding .keyline button,.binding select{padding-block:4px}
-.actions{position:sticky;bottom:0;background:var(--surface)}
-@media(min-width:990px){.binding{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:16px}.binding .keyline{margin-top:0;grid-column:2;grid-row:1}.binding small{grid-column:1/-1}}
+
+/* Shortcut categories sit inside the Android card, below the global binding. */
+.shortcuts{container-type:inline-size}
+.shortcut-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;margin:18px 0 8px}
+.shortcut-heading h3{margin:0}
+.shortcuts [role=tablist]{display:flex;padding:0 6px}
+.shortcuts [role=tab]{
+  position:relative;flex:1;min-width:0;gap:8px;padding:11px 2px;
+  border:none;background:transparent;color:var(--sub);font-size:13px;outline-offset:-4px
+}
+.shortcuts [role=tab]:hover{background:var(--hover);color:var(--fg)}
+.shortcuts [role=tab][aria-selected=true]{color:var(--accent);font-weight:600}
+.shortcuts [role=tab][aria-selected=true]::after{
+  content:"";position:absolute;bottom:-1px;inset-inline:18%;height:3px;border-radius:2px;background:currentColor
+}
+.shortcuts [role=tab][aria-description]::before{
+  content:"";position:absolute;top:8px;right:7px;width:6px;height:6px;background:var(--accent);border-radius:50%
+}
+.binding{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;padding:12px 18px}
+[role=tabpanel] .binding,.shortcut-hint{border-top:1px solid var(--line)}
+.binding .split{row-gap:4px}
+.binding kbd{overflow-wrap:anywhere}
+.keyline{display:grid;align-items:center;grid-template-columns:repeat(4,54px) auto 108px;gap:8px}
+.keyline button{padding:4px 0}
+.keyline select{padding-block:4px}
+.keyline button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent),transparent 88%)}
+.shortcut-hint{display:flex;gap:9px;padding:11px 18px;background:color-mix(in srgb,var(--bg) 45%,transparent);text-wrap:pretty}
+.shortcut-hint i{font-size:15px;align-self:flex-start;margin-top:2px}
+.shortcuts :is(button,select){scroll-margin-block:64px 90px}
+.shortcuts .actions{position:sticky;bottom:0;padding:12px 0;gap:12px;min-height:0;background:color-mix(in srgb,var(--bg),var(--fg) 2%)}
+@container (max-width:630px){
+  .binding{padding:10px 12px;gap:10px}
+  .binding .split{gap:4px}
+  .binding kbd{padding-inline:5px}
+  .keyline{grid-template-columns:repeat(4,40px) auto 98px;gap:5px}
+  .keyline select{padding-inline:5px}
+  .shortcuts [role=tab]{gap:5px}
+  .shortcut-hint{padding-inline:12px}
+  .shortcuts .actions{gap:8px}
+  .shortcuts .actions button{padding-inline:10px}
+}
+@container (max-width:455px){
+  .binding{grid-template-columns:1fr;gap:8px}
+  .keyline{grid-template-columns:repeat(4,1fr) auto 102px}
+  .shortcuts [role=tab] i{display:none}
+  .shortcuts .actions{flex-wrap:wrap;justify-content:flex-end}
+  .shortcuts .actions>div:not(:empty){flex-basis:100%}
+}
+@media(max-height:640px){
+  .page:has(>.tabs){padding-block:8px}
+  .page:has(>.tabs) header{margin-bottom:6px}
+  .page:has(>.tabs) h1{font-size:24px}
+  .shortcut-heading{margin:8px 0 5px}
+  .shortcuts [role=tab]{padding-block:8px}
+  .binding{padding-block:clamp(5px,5vh - 20px,12px)}
+  .shortcut-hint,.shortcuts .actions{padding-block:7px}
+}
+@media(forced-colors:active){
+  .shortcuts [role=tab][aria-selected=true]::after,.shortcuts [role=tab][aria-description]::before{background:Highlight}
+  .keyline button[aria-pressed=true]{border-color:Highlight}
+}
 
 /* NavigationView hierarchy and persistent settings selector */
 article{background:color-mix(in srgb,var(--bg),var(--fg) 2%);border:1px solid var(--line);border-radius:16px}
@@ -120,7 +182,6 @@ html[lang=en] .manual{width:min(100%,370px)}
 html[lang=en] .row button{flex-shrink:0}
 html[lang=en] .telemetry strong{overflow-wrap:anywhere}
 @media(max-width:890px){
-  html[lang=en] .binding{padding-inline:12px}
   html[lang=en] .hero .diagram{width:28%}
   html[lang=en] .tabs button{font-size:12px;overflow-wrap:anywhere}
 }

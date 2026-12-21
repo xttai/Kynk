@@ -86,6 +86,7 @@ fn experiments_require_developer_mode_and_disable_together() {
         quick: true,
         root_wifi: true,
         wake: false,
+        ..defaults
     };
     prefs.input_options(Some(both)).unwrap();
     let reopened = Preferences::open(path.clone()).unwrap();
@@ -105,5 +106,40 @@ fn experiments_require_developer_mode_and_disable_together() {
             wake: false,
             ..defaults
         }
+    );
+}
+
+#[test]
+fn idle_return_migrates_and_remembers_duration_while_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{"schema":1,"auto_reconnect":false,"wake_screen":false}"#,
+    )
+    .unwrap();
+    let prefs = Preferences::open(path.clone()).unwrap();
+    let mut options = prefs.input_options(None).unwrap();
+    assert!(options.idle_return && !options.wake);
+    assert_eq!(options.idle_seconds, 300);
+    options.idle_seconds = 90;
+    options.idle_return = false;
+    prefs.input_options(Some(options)).unwrap();
+    let reopened = Preferences::open(path.clone()).unwrap();
+    assert_eq!(reopened.input_options(None).unwrap(), options);
+    for seconds in [0, 9, 7201, u32::MAX] {
+        let mut invalid = options;
+        invalid.idle_seconds = seconds;
+        assert!(reopened.input_options(Some(invalid)).is_err());
+        assert_eq!(reopened.input_options(None).unwrap(), options);
+    }
+    options.idle_return = true;
+    reopened.input_options(Some(options)).unwrap();
+    assert_eq!(
+        Preferences::open(path)
+            .unwrap()
+            .input_options(None)
+            .unwrap(),
+        options
     );
 }

@@ -4,10 +4,32 @@ import org.junit.Assert.*
 
 class ServerTest {
     @Test fun navigationKeys() {
-        assertEquals(listOf(1, 2, 4), (1..3).map(Server::navigationKey))
+        val actions = listOf(1, 2, 3, 5, 6, 7, 8)
+        assertEquals(listOf(1, 2, 4, 8, 16, 32, 64), actions.map(Server::navigationKey))
+        assertTrue(Reports.NAVIGATION.endsWith("09ea09e90970096f75019507810295018103c0"))
     }
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectUnknownAction() { Server.navigationKey(4) }
+    @Test fun rejectUnknownAction() {
+        assertThrows(IllegalArgumentException::class.java) { Server.navigationKey(4) }
+        for (id in listOf(-1, 0, 9, 255)) {
+            assertThrows(IllegalArgumentException::class.java) { Server.navigationKey(id) }
+            assertThrows(IllegalArgumentException::class.java) {
+                Server.control(id, null) { fail("Unexpected panel") }
+            }
+        }
+    }
+    @Test fun quickSettingsWorksWithoutHidAndNeverSendsAKey() {
+        var opened = 0
+        Server.control(4, null) { opened++ }
+        Server.control(4, { fail("Unexpected HID report") }) { opened++ }
+        assertEquals(2, opened)
+    }
+    @Test fun volumeAndBrightnessTapAndRelease() {
+        val reports = mutableListOf<Int>()
+        for (action in 5..8) {
+            Server.control(action, { reports.add(it.single().toInt()) }) { fail("Unexpected panel") }
+        }
+        assertEquals(listOf(8, 0, 16, 0, 32, 0, 64, 0), reports)
+    }
     @Test fun navigationAlwaysReleases() {
         val reports = mutableListOf<Int>()
         assertFalse(Server.navigate(1) {

@@ -1,23 +1,69 @@
 use rustinput_connection::usb::Report;
 use rustinput_core::monitor::Monitor;
 use rustinput_device::{Status, Transport};
-use rustinput_input::capture::{Event, capture};
+use rustinput_input::capture::{ControlStrip, Event, capture};
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+#[derive(Clone, Copy)]
+enum Trigger {
+    Hotkey(Instant),
+    Dashboard,
+    Tray,
+}
+
+#[derive(Default)]
+pub struct SwitchGate {
+    running: bool,
+    returned: Option<Instant>,
+    last_request: Option<&'static str>,
+}
+
+impl SwitchGate {
+    fn start(&mut self, trigger: Trigger, cancel: &AtomicBool) -> bool {
+        // A queued hotkey may arrive after the hook, focus loss or Stop
+        // already ended the same session. Use the time the key was pressed.
+        if let (Trigger::Hotkey(pressed), Some(returned)) = (trigger, self.returned)
+            && pressed.saturating_duration_since(returned) < Duration::from_millis(300)
+        {
+            return false;
+        }
+        if self.running {
+            if matches!(trigger, Trigger::Hotkey(_)) {
+                cancel.store(true, Ordering::Release);
+            }
+            return false;
+        }
+        cancel.store(false, Ordering::Release);
+        self.last_request = Some(match trigger {
+            Trigger::Hotkey(_) => "全局快捷键",
+            Trigger::Dashboard => "控制台",
+            Trigger::Tray => "托盘菜单",
+        });
+        self.running = true;
+        true
+    }
+
+    fn finish(&mut self) {
+        self.returned = Some(Instant::now());
+        self.running = false;
+    }
+}
 
 pub struct Control {
     pub wifi_state: Mutex<Option<&'static str>>,
-    pub last_return: Mutex<Option<std::time::Instant>>,
+    pub switch: Mutex<SwitchGate>,
     pub root: PathBuf,
     pub settings: PathBuf,
     pub quitting: AtomicBool,
     pub message: Mutex<Option<String>>,
-    pub running: AtomicBool,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -25,26 +71,32 @@ use rustinput_core::Preferences;
 use tauri::{AppHandle, Manager};
 impl Control {
     pub fn busy(&self) -> bool {
-        self.running.load(Ordering::Acquire)
+        self.switch.lock().unwrap().running
     }
     pub fn stop(&self) {
-        self.cancel.store(true, Ordering::Release);
+        let gate = self.switch.lock().unwrap();
+        if gate.running {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
     pub fn notice(&self, e: String) {
         *self.message.lock().unwrap() = Some(e);
     }
 }
 
-#[tauri::command]
-pub fn control_status(
-    control: tauri::State<Control>,
-    link: tauri::State<crate::link::Link>,
-) -> (
+type ControlStatus = (
     bool,
     Option<String>,
     Option<(String, f64)>,
     Option<&'static str>,
-) {
+    Option<&'static str>,
+);
+
+#[tauri::command]
+pub fn control_status(
+    control: tauri::State<Control>,
+    link: tauri::State<crate::link::Link>,
+) -> ControlStatus {
     let rtt = link
         .rtt
         .lock()
@@ -52,11 +104,16 @@ pub fn control_status(
         .as_ref()
         .filter(|(_, at, _)| at.elapsed().as_millis() < 1500)
         .map(|(key, _, ms)| (key.clone(), *ms));
+    let (busy, source) = {
+        let gate = control.switch.lock().unwrap();
+        (gate.running, gate.last_request)
+    };
     (
-        control.busy(),
+        busy,
         control.message.lock().unwrap().take(),
         rtt,
         *control.wifi_state.lock().unwrap(),
+        source,
     )
 }
 #[tauri::command]
@@ -65,38 +122,36 @@ pub fn stop_control(control: tauri::State<Control>) {
 }
 #[tauri::command]
 pub fn start_control(app: AppHandle, key: String) {
-    launch(app, Some(key));
+    launch(app, Some(key), Trigger::Dashboard);
 }
 
-pub fn toggle(app: AppHandle) {
-    let state = app.state::<Control>();
-    if state
-        .last_return
-        .lock()
-        .unwrap()
-        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(90))
-    {
-        return;
-    }
-    if state.busy() {
-        *state.last_return.lock().unwrap() = Some(std::time::Instant::now());
-        state.stop();
-    } else {
-        launch(app, None);
-    }
+pub fn toggle(app: AppHandle, pressed: Instant) {
+    launch(app, None, Trigger::Hotkey(pressed));
 }
 
-pub fn launch(app: AppHandle, requested: Option<String>) {
+pub fn from_tray(app: AppHandle) {
+    launch(app, None, Trigger::Tray);
+}
+
+fn launch(app: AppHandle, requested: Option<String>, trigger: Trigger) {
     if app.state::<Monitor>().suspended() {
         return;
     }
     let control = app.state::<Control>();
-    if control.quitting.load(Ordering::Acquire) || control.running.swap(true, Ordering::AcqRel) {
+    if control.quitting.load(Ordering::Acquire)
+        || !control
+            .switch
+            .lock()
+            .unwrap()
+            .start(trigger, &control.cancel)
+    {
         return;
     }
-    control.cancel.store(false, Ordering::Release);
+    // A tray menu temporarily owns the foreground until it closes.
+    let origin =
+        (!matches!(trigger, Trigger::Tray)).then(|| unsafe { GetForegroundWindow() } as usize);
     tauri::async_runtime::spawn(async move {
-        let result = session(&app, requested).await;
+        let result = session(&app, requested, origin).await;
         let state = app.state::<Control>();
         if let Err(e) = result
             && !e.is_empty()
@@ -104,12 +159,16 @@ pub fn launch(app: AppHandle, requested: Option<String>) {
             state.notice(e);
         }
         *state.wifi_state.lock().unwrap() = None;
-        state.running.store(false, Ordering::Release);
+        state.switch.lock().unwrap().finish();
         app.state::<crate::link::Link>().notify.notify_one();
     });
 }
 
-async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), String> {
+async fn session(
+    app: &AppHandle,
+    requested: Option<String>,
+    origin: Option<usize>,
+) -> Result<(), String> {
     let monitor = app.state::<Monitor>();
     let control = app.state::<Control>();
     let snapshot = monitor.snapshot();
@@ -145,7 +204,7 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
     .trim()
     .to_owned();
     monitor.select(Some(key.clone()))?;
-    let tx = crate::link::activate(app, &key).await?;
+    let tx = crate::link::prepare(app, &key).await?;
     let cancel = control.cancel.clone();
     let monitor = monitor.inner().clone();
     let options = app
@@ -153,6 +212,9 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
         .input_options(None)
         .map_err(|e| e.to_string())?;
     let wake = options.wake;
+    let idle_limit = options
+        .idle_return
+        .then(|| Duration::from_secs(options.idle_seconds.into()));
     let (entered, entry) = tokio::sync::oneshot::channel();
     let (end, stop) = tokio::sync::oneshot::channel();
     let mut entered = Some(entered);
@@ -188,54 +250,95 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
     };
     let keys = app.state::<Preferences>().shortcuts();
     let hint = crate::hotkeys::label(keys.device);
-    let handle = app.clone();
     let outbound = tx.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    tauri::async_runtime::spawn_blocking(move || {
+        if origin.is_some_and(|window| {
+            window == 0 || window != unsafe { GetForegroundWindow() } as usize
+        }) {
+            let _ = done.send(Err("切换期间前台窗口已改变，已取消控制"));
+            return;
+        }
+        if cancel.load(Ordering::Acquire)
+            || outbound.is_closed()
+            || monitor.suspended()
+            || monitor.snapshot().selected.as_ref() != Some(&key)
+        {
+            let _ = done.send(Ok(()));
+            return;
+        }
+        let mut strip = match ControlStrip::open(&name, &hint) {
+            Ok(strip) => strip,
+            Err(error) => {
+                let _ = done.send(Err(error));
+                return;
+            }
+        };
         let tx = outbound;
-        let mut check = std::time::Instant::now();
-        let mut active = true;
-        let live = tx.clone();
-        capture(
-            &name,
+        let mut check = Instant::now();
+        let mut active = !monitor.suspended() && monitor.snapshot().selected.as_ref() == Some(&key);
+        // Dropping the receiver on any exit revokes an in-flight activation.
+        let (ack, mut attached) = tokio::sync::oneshot::channel();
+        let mut activation = Some(Report::Activate(wake, ack));
+        let outcome = capture(
+            &mut strip,
             (keys.device.mods, keys.device.vk),
-            [keys.back, keys.home, keys.recent].map(|c| (c.mods, c.vk)),
-            &hint,
-            move || {
+            keys.android().map(|c| (c.mods, c.vk)),
+            idle_limit,
+            || {
                 if check.elapsed().as_millis() >= 100 {
                     active = monitor.snapshot().selected.as_ref() == Some(&key);
-                    check = std::time::Instant::now();
+                    check = Instant::now();
                 }
-                active && !live.is_closed() && !cancel.load(Ordering::Acquire)
+                if !active
+                    || monitor.suspended()
+                    || tx.is_closed()
+                    || cancel.load(Ordering::Acquire)
+                {
+                    return false;
+                }
+                // Only start the optional power worker after Android has
+                // acknowledged the foreground session.
+                if entered.is_some()
+                    && attached.try_recv().is_ok()
+                    && let Some(signal) = entered.take()
+                {
+                    let _ = signal.send(());
+                }
+                true
             },
             |event| {
-                if matches!(&event, Event::Entered)
-                    && !handle.state::<Control>().cancel.load(Ordering::Acquire)
-                {
-                    if let Some(signal) = entered.take() {
-                        let _ = signal.send(());
-                    }
+                if cancel.load(Ordering::Acquire) {
+                    return false;
                 }
                 tx.try_send(match event {
-                    Event::Entered
-                        if wake && !handle.state::<Control>().cancel.load(Ordering::Acquire) =>
-                    {
-                        Report::Wake
+                    Event::Entered => {
+                        let Some(activate) = activation.take() else {
+                            return false;
+                        };
+                        if monitor.suspended() || monitor.snapshot().selected.as_ref() != Some(&key)
+                        {
+                            return false;
+                        }
+                        activate
                     }
-                    Event::Entered => return true,
-                    Event::Return => {
-                        *handle.state::<Control>().last_return.lock().unwrap() =
-                            Some(std::time::Instant::now());
-                        return true;
-                    }
+                    Event::Return => return true,
                     Event::Navigation(n) => Report::Navigation([n]),
                     Event::Mouse(bytes) => Report::Mouse(bytes),
                     Event::Keyboard(bytes) => Report::Keyboard(bytes),
                 })
                 .is_ok()
             },
-        )
-    })
-    .await;
+        );
+        // Local control has already returned. Cancel any pending activation
+        // and let the transport release immediately while this HWND slides out.
+        drop(attached);
+        drop(entered);
+        drop(tx);
+        let _ = done.send(outcome);
+        strip.slide_out();
+    });
+    let result = finished.await;
     // FIFO release follows all accepted reports, even on focus loss or queue saturation.
     drop(end);
     let released = tx.send(Report::Release).await;
@@ -248,4 +351,36 @@ async fn session(app: &AppHandle, requested: Option<String>) -> Result<(), Strin
     result
         .map_err(|_| "输入线程已停止".to_string())?
         .map_err(str::to_owned)
+}
+
+#[test]
+fn stop_or_queued_hotkey_cannot_reenter_a_finished_session() {
+    let cancel = AtomicBool::new(false);
+    let mut gate = SwitchGate::default();
+    let first = Instant::now();
+    assert!(gate.last_request.is_none());
+    assert!(gate.start(Trigger::Hotkey(first), &cancel));
+    assert!(!gate.start(Trigger::Dashboard, &cancel));
+    assert!(!cancel.load(Ordering::Acquire));
+    assert!(!gate.start(Trigger::Hotkey(Instant::now()), &cancel));
+    assert!(cancel.load(Ordering::Acquire));
+    gate.finish();
+    let returned = gate.returned.unwrap();
+    assert!(!gate.start(Trigger::Hotkey(first), &cancel));
+    assert!(!gate.start(
+        Trigger::Hotkey(returned + Duration::from_millis(210)),
+        &cancel
+    ));
+    assert_eq!(gate.last_request, Some("全局快捷键"));
+    assert!(gate.start(
+        Trigger::Hotkey(returned + Duration::from_millis(310)),
+        &cancel
+    ));
+    assert!(!cancel.load(Ordering::Acquire));
+    gate.finish();
+    assert!(gate.start(Trigger::Dashboard, &cancel));
+    assert_eq!(gate.last_request, Some("控制台"));
+    gate.finish();
+    assert!(gate.start(Trigger::Tray, &cancel));
+    assert_eq!(gate.last_request, Some("托盘菜单"));
 }

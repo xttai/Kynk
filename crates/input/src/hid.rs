@@ -66,6 +66,9 @@ pub struct Pointer {
     dirty: bool,
 }
 impl Pointer {
+    pub fn dragging(&self) -> bool {
+        self.buttons != 0
+    }
     pub fn pending(&self) -> bool {
         self.dx != 0 || self.dy != 0
     }
@@ -122,8 +125,10 @@ fn precision_and_drag() {
     p.buttons(1024, 60);
     assert_eq!(p.report().unwrap()[5], 1);
     p.buttons(1, 0);
+    assert!(p.dragging());
     assert_eq!(p.report().unwrap()[0], 1);
     p.buttons(2, 0);
+    assert!(!p.dragging());
     assert_eq!(p.report().unwrap()[0], 0);
 }
 #[test]

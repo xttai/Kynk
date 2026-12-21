@@ -8,8 +8,9 @@ import java.nio.ByteOrder
 internal object Reports {
     // Generic Desktop / System Control / System Wake Up. Never toggle power.
     const val WAKE = "05010980a101098315002501750195018102750795018103c0"
-    // Consumer Control: AC Back, AC Home, AC Desktop Show All Windows.
-    const val NAVIGATION = "050c0901a101150025010a24020a23020a9f02750195038102750595018103c0"
+    // Consumer Control bits 0..6: Back, Home, Recents, Volume -/+, Brightness -/+.
+    const val NAVIGATION = "050c0901a101150025010a24020a23020a9f02" +
+        "09ea09e90970096f75019507810295018103c0"
     // 5 buttons, signed 16-bit relative axes, vertical wheel and consumer AC Pan.
     const val MOUSE = "05010902a1010901a10005091901290515002501950575018102950175038103" +
         "05010930093116018026ff7f75109502810609381581257f750895018106050c0a38028106c0c0"
@@ -28,7 +29,7 @@ internal object Reports {
     }
 }
 
-internal class Hid(name: String, descriptor: String, product: Int, val size: Int): Closeable {
+internal class Hid(val name: String, descriptor: String, product: Int, val size: Int): Closeable {
     private val out = FileOutputStream("/dev/uhid")
     private val packet = ByteBuffer.allocate(6+size).order(ByteOrder.nativeOrder())
         .putInt(12).putShort(size.toShort()).array()

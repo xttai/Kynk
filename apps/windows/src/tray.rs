@@ -176,7 +176,7 @@ unsafe fn menu(hwnd: HWND) -> i32 {
 pub fn action(app: AppHandle, cmd: i32) {
     match cmd {
         1 => show(&app),
-        2 => control::launch(app, None),
+        2 => control::from_tray(app),
         4 => quit_app(app),
         _ => {}
     }

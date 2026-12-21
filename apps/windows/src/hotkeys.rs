@@ -5,10 +5,11 @@ use std::{
     ptr::null_mut,
     sync::{Mutex, mpsc},
     thread,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::{
-    System::Threading::GetCurrentThreadId,
+    System::{SystemInformation::GetTickCount, Threading::GetCurrentThreadId},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -19,18 +20,36 @@ struct Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         // SAFETY: this thread created the message queue before reporting its ID.
-        if unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) } != 0 {
-            if let Some(join) = self.join.take() {
-                let _ = join.join();
-            }
+        if unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) } != 0
+            && let Some(join) = self.join.take()
+        {
+            let _ = join.join();
         }
     }
 }
 
 fn register(app: AppHandle, chord: Chord) -> Result<Registration, String> {
-    listen(chord, move || control::toggle(app.clone()))
+    listen(chord, move |pressed| control::toggle(app.clone(), pressed))
 }
-fn listen(chord: Chord, pressed: impl Fn() + Send + 'static) -> Result<Registration, String> {
+
+fn press_time(chord: Chord, msg: &MSG, now: u32) -> Option<Instant> {
+    let payload = msg.lParam as u32;
+    let elapsed = now.wrapping_sub(msg.time);
+    if msg.message != WM_HOTKEY
+        || msg.wParam != 1
+        || (payload >> 16) != u32::from(chord.vk)
+        || payload & 0xffff & !MOD_NOREPEAT != chord.mods
+        || elapsed > 750
+    {
+        return None;
+    }
+    Instant::now().checked_sub(Duration::from_millis(elapsed.into()))
+}
+
+fn listen(
+    chord: Chord,
+    pressed: impl Fn(Instant) + Send + 'static,
+) -> Result<Registration, String> {
     let (tx, rx) = mpsc::sync_channel(1);
     let join = thread::spawn(move || {
         // SAFETY: thread-local registration and queue, no borrowed window handles.
@@ -43,8 +62,8 @@ fn listen(chord: Chord, pressed: impl Fn() + Send + 'static) -> Result<Registrat
             }
             if tx.send(Some(GetCurrentThreadId())).is_ok() {
                 while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-                    if msg.message == WM_HOTKEY && msg.wParam == 1 {
-                        pressed();
+                    if let Some(time) = press_time(chord, &msg, GetTickCount()) {
+                        pressed(time);
                     }
                 }
             }
@@ -139,20 +158,40 @@ pub fn label(c: Chord) -> String {
 }
 
 #[test]
+fn wrong_or_stale_shortcut_is_ignored_even_across_tick_wraparound() {
+    let chord = Shortcuts::default().device;
+    let mut msg = MSG {
+        message: WM_HOTKEY,
+        wParam: 1,
+        time: u32::MAX - 19,
+        lParam: ((u32::from(chord.vk) << 16) | chord.mods) as isize,
+        ..Default::default()
+    };
+    assert!(press_time(chord, &msg, 20).is_some());
+    assert!(press_time(chord, &msg, 800).is_none());
+    msg.lParam ^= 1;
+    assert!(press_time(chord, &msg, 20).is_none());
+    msg.lParam ^= 1 | (1 << 16);
+    assert!(press_time(chord, &msg, 20).is_none());
+    msg.lParam = 0;
+    assert!(press_time(chord, &msg, 20).is_none());
+}
+
+#[test]
 fn registration_conflict_and_release() {
     let chord = Chord { mods: 7, vk: 135 };
     let (tx, rx) = mpsc::channel();
-    let first = listen(chord, move || {
+    let first = listen(chord, move |_| {
         let _ = tx.send(());
     })
     .unwrap();
-    assert!(listen(chord, || {}).is_err());
+    assert!(listen(chord, |_| {}).is_err());
     // Only exercise our private message queue. No desktop or device input.
     assert_ne!(
-        unsafe { PostThreadMessageW(first.thread_id, WM_HOTKEY, 1, 0) },
+        unsafe { PostThreadMessageW(first.thread_id, WM_HOTKEY, 1, ((135 << 16) | 7) as isize) },
         0
     );
     rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
     drop(first);
-    assert!(listen(chord, || {}).is_ok());
+    assert!(listen(chord, |_| {}).is_ok());
 }

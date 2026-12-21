@@ -30,6 +30,10 @@ pub struct Settings {
     #[serde(default = "enabled")]
     pub wake_screen: bool,
     #[serde(default = "enabled")]
+    pub idle_return: bool,
+    #[serde(default = "default_idle_seconds")]
+    pub idle_seconds: u32,
+    #[serde(default = "enabled")]
     pub close_to_tray: bool,
     pub auto_reconnect: bool,
     #[serde(default)]
@@ -43,6 +47,10 @@ fn legacy_chinese() -> Option<bool> {
 fn enabled() -> bool {
     true
 }
+pub const IDLE_SECONDS: std::ops::RangeInclusive<u32> = 10..=7200;
+fn default_idle_seconds() -> u32 {
+    300
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -52,6 +60,8 @@ impl Default for Settings {
             developer: false,
             root_wifi: false,
             wake_screen: true,
+            idle_return: true,
+            idle_seconds: default_idle_seconds(),
             close_to_tray: true,
             auto_reconnect: true,
             last_wireless: None,
@@ -67,6 +77,9 @@ impl Settings {
             Err(e) => return Err(e),
         };
         let mut value: Self = serde_json::from_slice(&data)?;
+        if !IDLE_SECONDS.contains(&value.idle_seconds) {
+            value.idle_seconds = default_idle_seconds();
+        }
         // Preserve a legacy F1–F3 global switch when adding navigation defaults.
         let sc = &mut value.shortcuts;
         let raw: serde_json::Value = serde_json::from_slice(&data)?;
@@ -84,6 +97,7 @@ impl Settings {
                 key.mods = 2;
             }
         }
+        sc.migrate_controls(&raw["shortcuts"]);
         value
             .shortcuts
             .validate()
@@ -138,6 +152,11 @@ pub struct Shortcuts {
     pub back: Chord,
     pub home: Chord,
     pub recent: Chord,
+    pub quick_settings: Chord,
+    pub volume_down: Chord,
+    pub volume_up: Chord,
+    pub brightness_down: Chord,
+    pub brightness_up: Chord,
     pub device: Chord,
 }
 impl Default for Shortcuts {
@@ -146,6 +165,11 @@ impl Default for Shortcuts {
             back: Chord { mods: 0, vk: 114 },
             home: Chord { mods: 0, vk: 113 },
             recent: Chord { mods: 0, vk: 112 },
+            quick_settings: Chord { mods: 0, vk: 115 },
+            volume_down: Chord { mods: 0, vk: 116 },
+            volume_up: Chord { mods: 0, vk: 117 },
+            brightness_down: Chord { mods: 0, vk: 118 },
+            brightness_up: Chord { mods: 0, vk: 119 },
             device: Chord {
                 mods: 3,
                 vk: u16::from(b'S'),
@@ -154,8 +178,47 @@ impl Default for Shortcuts {
     }
 }
 impl Shortcuts {
+    // Wire type 6 uses one-based action IDs in this order.
+    pub fn android(&self) -> [Chord; 8] {
+        [
+            self.back,
+            self.home,
+            self.recent,
+            self.quick_settings,
+            self.volume_down,
+            self.volume_up,
+            self.brightness_down,
+            self.brightness_up,
+        ]
+    }
+
+    fn migrate_controls(&mut self, saved: &serde_json::Value) {
+        // Only move a missing default. An explicitly saved conflict must still fail validation.
+        let mut used = self.android().to_vec();
+        used.push(self.device);
+        for (name, key) in [
+            ("quick_settings", &mut self.quick_settings),
+            ("volume_down", &mut self.volume_down),
+            ("volume_up", &mut self.volume_up),
+            ("brightness_down", &mut self.brightness_down),
+            ("brightness_up", &mut self.brightness_up),
+        ] {
+            if saved.get(name).is_none() && used.iter().filter(|&&c| c == *key).count() > 1 {
+                // Avoid Alt+F4. There are at most eight other bindings.
+                if let Some(mods) = [2, 4, 6, 3, 5, 7, 8, 10, 12]
+                    .into_iter()
+                    .find(|&mods| !used.contains(&Chord { mods, vk: key.vk }))
+                {
+                    key.mods = mods;
+                    used.push(*key);
+                }
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        let all = [self.device, self.back, self.home, self.recent];
+        let mut all = self.android().to_vec();
+        all.push(self.device);
         for (i, &c) in all.iter().enumerate() {
             if all[..i].contains(&c) {
                 return Err("快捷键不能重复".into());
@@ -184,6 +247,8 @@ fn migrate_shortcuts_and_detect_conflict() {
     let cfg: Settings = serde_json::from_str(r#"{"schema":1,"auto_reconnect":false}"#).unwrap();
     assert!(cfg.close_to_tray);
     assert!(!cfg.quick_switch && cfg.wake_screen);
+    assert!(cfg.idle_return);
+    assert_eq!(cfg.idle_seconds, 300);
     assert_eq!(cfg.shortcuts, Shortcuts::default());
     assert!(cfg.shortcuts.validate().is_ok());
     let mut invalid = cfg.shortcuts;
@@ -216,9 +281,54 @@ fn migrate_experiment_once() {
     assert!(!s.quick_switch);
     assert_eq!(s.shortcuts.back.vk, 114);
     s.quick_switch = true;
-    s.shortcuts.back.vk = 116;
+    s.shortcuts.back.vk = 122;
     s.save(&p).unwrap();
     assert_eq!(Settings::load(&p).unwrap(), s);
+}
+
+#[test]
+fn android_defaults_and_conflicts() {
+    let mut sc = Shortcuts::default();
+    assert_eq!(
+        sc.android(),
+        [114, 113, 112, 115, 116, 117, 118, 119].map(|vk| Chord { mods: 0, vk })
+    );
+    sc.brightness_up = sc.volume_down;
+    assert!(sc.validate().is_err());
+    sc.brightness_up = Chord { mods: 1, vk: 115 };
+    assert!(sc.validate().is_err());
+    sc.brightness_up = sc.device;
+    assert!(sc.validate().is_err());
+}
+
+#[test]
+fn legacy_function_keys_keep_priority_over_missing_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(
+        &path,
+        r#"{"schema":1,"auto_reconnect":true,"shortcuts":{
+        "device":{"mods":0,"vk":115},"home":{"mods":2,"vk":115},
+        "recent":{"mods":0,"vk":116},"back":{"mods":0,"vk":119},
+        "brightness_down":{"mods":2,"vk":116}
+    }}"#,
+    )
+    .unwrap();
+    let mut cfg = Settings::load(&path).unwrap();
+    let sc = cfg.shortcuts;
+    assert_eq!(sc.device, Chord { mods: 0, vk: 115 });
+    assert_eq!(sc.home, Chord { mods: 2, vk: 115 });
+    assert_eq!(sc.recent, Chord { mods: 0, vk: 116 });
+    assert_eq!(sc.back, Chord { mods: 0, vk: 119 });
+    assert_eq!(sc.quick_settings, Chord { mods: 4, vk: 115 });
+    assert_eq!(sc.volume_down, Chord { mods: 4, vk: 116 });
+    assert_eq!(sc.volume_up, Shortcuts::default().volume_up);
+    assert_eq!(sc.brightness_up, Chord { mods: 2, vk: 119 });
+    cfg.save(&path).unwrap();
+    assert_eq!(Settings::load(&path).unwrap(), cfg);
+    cfg.shortcuts.volume_down = sc.recent;
+    cfg.save(&path).unwrap();
+    assert!(Settings::load(&path).is_err());
 }
 
 #[test]

@@ -1,6 +1,74 @@
 use super::usb::*;
 use std::{path::PathBuf, time::Duration};
 
+async fn attach(tx: &Sender<Report>) {
+    let (ack, attached) = tokio::sync::oneshot::channel();
+    tx.send(Report::Activate(false, ack)).await.unwrap();
+    attached.await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "explicit idle device only; temporarily attaches HID without waking or sending input"]
+async fn idle_attach_release() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let path = adb.clone();
+    let (tx, rx) = channel(8);
+    let (done, result) = tokio::sync::oneshot::channel();
+    run(&adb, id, &apk, rx, move || {
+        tokio::spawn(async move {
+            let names = [
+                "Kynk Mouse",
+                "Kynk Keyboard",
+                "Kynk Navigation",
+                "Kynk Wake",
+            ];
+            let inspect = || async {
+                let output = tokio::process::Command::new(&path)
+                    .args([
+                        "-t",
+                        &id.to_string(),
+                        "shell",
+                        "dumpsys input | grep -E 'Kynk |Input Reader State'",
+                    ])
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(output.status.success());
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(text.contains("Input Reader State"));
+                names.map(|name| text.contains(name))
+            };
+            // Let a periodic heartbeat and an explicit preflight both run.
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let (ack, checked) = tokio::sync::oneshot::channel();
+            tx.send(Report::Check(ack)).await.unwrap();
+            checked.await.unwrap();
+            assert_eq!(inspect().await, [false; 4]);
+            println!("idle: no Kynk devices");
+            let start = std::time::Instant::now();
+            attach(&tx).await;
+            let elapsed = start.elapsed();
+            let devices = inspect().await;
+            assert!(devices[0] && devices[1]);
+            println!("active: {devices:?}, attach ack {elapsed:?}");
+            tx.send(Report::Release).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            assert_eq!(inspect().await, [false; 4]);
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            assert_eq!(inspect().await, [false; 4]);
+            println!("released: no Kynk devices at 350 ms or after another heartbeat");
+            tx.send(Report::Stop).await.unwrap();
+            done.send(()).unwrap();
+        });
+    })
+    .await
+    .unwrap();
+    result.await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "explicit real transport, wakes the screen without unlocking"]
 async fn warm_switch() {
@@ -44,6 +112,7 @@ async fn navigation_session() {
     let (finish, done) = tokio::sync::oneshot::channel();
     run(&adb, id, &apk, rx, move || {
         tokio::spawn(async move {
+            attach(&tx).await;
             for action in [2, 3, 1] {
                 tx.send(Report::Navigation([action])).await.unwrap();
                 tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -113,6 +182,7 @@ async fn probe() {
     let (result, observed) = tokio::sync::oneshot::channel();
     run(&adb, id, &apk, rx, move || {
         tokio::spawn(async move {
+            attach(&tx).await;
             let data = tokio::process::Command::new(path)
                 .args(["-t", &id.to_string(), "shell", "dumpsys", "input"])
                 .output()
@@ -191,6 +261,7 @@ async fn wireless_session() {
     let (result, observed) = tokio::sync::oneshot::channel();
     let session = run(&adb, id, &apk, rx, move || {
         tokio::spawn(async move {
+            attach(&tx).await;
             let data = tokio::process::Command::new(path)
                 .args(["-t", &id.to_string(), "shell", "dumpsys", "input"])
                 .output()
@@ -230,6 +301,7 @@ async fn wireless_motion() {
         rx,
         move || {
             tokio::spawn(async move {
+                attach(&tx).await;
                 let mut samples = vec![];
                 let mut tick = tokio::time::interval(Duration::from_millis(4));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

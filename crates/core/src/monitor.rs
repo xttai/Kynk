@@ -49,14 +49,13 @@ impl Monitor {
         if idle && s.selected.is_some() {
             return Ok(());
         }
-        if let Some(k) = &key {
-            if !s
+        if let Some(k) = &key
+            && !s
                 .devices
                 .iter()
                 .any(|d| d.key() == *k && d.status == Status::Online)
-            {
-                return Err("设备状态已变化，请重新选择".into());
-            }
+        {
+            return Err("设备状态已变化，请重新选择".into());
         }
         s.selected = key;
         Ok(())

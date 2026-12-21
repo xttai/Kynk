@@ -42,12 +42,15 @@ pub fn input_options(
     if change.is_some() && app.state::<Control>().busy() {
         return Err("请先返回电脑".into());
     }
-    let options = app
-        .state::<Preferences>()
-        .input_options(change)
-        .map_err(|e| e.to_string())?;
+    let prefs = app.state::<Preferences>();
+    let before = prefs.input_options(None).map_err(|e| e.to_string())?;
+    let options = match change {
+        Some(next) => prefs.input_options(Some(next)).map_err(|e| e.to_string())?,
+        None => before,
+    };
     let link = app.state::<Link>();
-    if change.is_some() {
+    // Editing the idle timeout must not retry a previously failed tunnel.
+    if options.quick != before.quick {
         link.epoch.fetch_add(1, Release);
         link.notify.notify_one();
     }
@@ -70,7 +73,11 @@ pub async fn run(app: AppHandle) {
             return;
         }
         let snapshot = monitor.snapshot();
-        let wanted = || control.busy() || prefs.input_options(None).is_ok_and(|p| p.quick);
+        let wanted = || {
+            !monitor.suspended()
+                && ((control.busy() && !control.cancel.load(Acquire))
+                    || prefs.input_options(None).is_ok_and(|p| p.quick))
+        };
         let target = snapshot.devices.iter().find(|d| {
             Some(d.key()) == snapshot.selected
                 && d.status == rustinput_device::Status::Online
@@ -102,7 +109,8 @@ pub async fn run(app: AppHandle) {
             continue;
         };
         let apk = control.root.join("kynk-server.apk");
-        let (tx, rx) = usb::channel(256);
+        // Buffer short bursts while Android registers the new devices.
+        let (tx, rx) = usb::channel(1024);
         link.running.store(true, Release);
         let (ready, rx_ready) = oneshot::channel();
         let session = usb::run_measured(
@@ -153,7 +161,7 @@ pub async fn run(app: AppHandle) {
     }
 }
 
-pub async fn activate(app: &AppHandle, key: &str) -> Result<Sender<Report>, String> {
+pub async fn prepare(app: &AppHandle, key: &str) -> Result<Sender<Report>, String> {
     let link = app.state::<Link>();
     let control = app.state::<Control>();
     let monitor = app.state::<Monitor>();
@@ -166,12 +174,12 @@ pub async fn activate(app: &AppHandle, key: &str) -> Result<Sender<Report>, Stri
             if control.cancel.load(Acquire) || control.quitting.load(Acquire) {
                 return Err(String::new());
             }
-            if monitor.snapshot().selected.as_deref() != Some(key) {
+            if monitor.suspended() || monitor.snapshot().selected.as_deref() != Some(key) {
                 return Err("设备已断开或切换".into());
             }
             if let Some(tx) = link.sender(key) {
                 let (ack, reply) = oneshot::channel();
-                if tx.send(Report::Activate(false, ack)).await.is_ok() && reply.await.is_ok() {
+                if tx.send(Report::Check(ack)).await.is_ok() && reply.await.is_ok() {
                     return Ok(tx);
                 }
             }

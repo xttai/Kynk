@@ -26,7 +26,7 @@ pub fn heartbeat(kind: Kind, session: u64, seq: u64) -> Result<[u8; HEADER], Err
 pub fn header(kind: u8, session: u64, seq: u64, data: &[u8]) -> Result<[u8; HEADER], Error> {
     if !matches!(
         (kind, data.len()),
-        (1 | 2 | 5 | 7 | 8, 0) | (3, 7) | (4, 8) | (6, 1)
+        (1 | 2 | 5 | 7 | 8 | 9, 0) | (3, 7) | (4, 8) | (6, 1)
     ) {
         return Err(Error::Length);
     }
@@ -36,7 +36,8 @@ pub fn header(kind: u8, session: u64, seq: u64, data: &[u8]) -> Result<[u8; HEAD
     if seq == 0 {
         return Err(Error::Sequence);
     }
-    if kind == 6 && !(1..=3).contains(&data[0]) {
+    // Back, Home, Recents, Quick Settings, Volume -/+, Brightness -/+.
+    if kind == 6 && !(1..=8).contains(&data[0]) {
         return Err(Error::Kind);
     }
     let mut bytes = [0; HEADER];
@@ -74,18 +75,18 @@ pub fn parse(bytes: &[u8], session: u64, seq: u64) -> Result<Kind, Error> {
     }
 }
 #[test]
-fn wake_and_release_have_no_payload() {
-    for kind in [7, 8] {
+fn wake_release_and_attach_have_no_payload() {
+    for kind in [7, 8, 9] {
         assert!(header(kind, 1, 1, &[]).is_ok());
         assert_eq!(header(kind, 1, 1, &[1]), Err(Error::Length));
     }
 }
 #[test]
 fn navigation_payload() {
-    for n in 1..=3 {
+    for n in 1..=8 {
         assert!(header(6, 1, 1, &[n]).is_ok());
     }
-    for bad in [&[][..], &[0], &[4], &[1, 2]] {
+    for bad in [&[][..], &[0], &[9], &[255], &[1, 2]] {
         assert!(header(6, 1, 1, bad).is_err());
     }
 }
