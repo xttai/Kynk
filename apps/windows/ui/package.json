@@ -1,6 +1,6 @@
 {
- "name":"kynk-ui","private":true,"version":"0.3.7","type":"module",
- "scripts":{"build":"tsc --noEmit && vite build","dev":"vite"},
+ "name":"kynk-ui","private":true,"version":"0.4.0","type":"module",
+ "scripts":{"build":"tsc --noEmit && vite build","build:android":"tsc --noEmit && vite build --config vite.android.ts","dev":"vite"},
  "dependencies":{"react":"^19.0.0","react-dom":"^19.0.0","@tauri-apps/api":"^2.0.0"},
  "devDependencies":{"@types/react":"^19","@types/react-dom":"^19","vite":"^7","typescript":"^5.9"}
 }

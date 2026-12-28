@@ -7,16 +7,29 @@ object Heartbeat {
     const val PING = 1
     const val PONG = 2
     private const val MAGIC = 0x52494e50
+    private val crcTable = IntArray(256) { byte ->
+        var value = byte
+        repeat(8) {
+            value = (value ushr 1) xor (if (value and 1 == 1) 0x82f63b78.toInt() else 0)
+        }
+        value
+    }
 
     private fun checksum(frame: ByteArray, data: ByteArray): Int {
         var crc = -1
-        repeat(28 + data.size) { pos ->
-            crc = crc xor ((if (pos<28) frame[pos] else data[pos-28]).toInt() and 255)
-            repeat(8) {
-                crc = (crc ushr 1) xor (if (crc and 1 == 1) 0x82f63b78.toInt() else 0)
-            }
-        }
+        for (i in 0 until 28) crc = (crc ushr 8) xor crcTable[(crc xor frame[i].toInt()) and 255]
+        for (byte in data) crc = (crc ushr 8) xor crcTable[(crc xor byte.toInt()) and 255]
         return crc.inv()
+    }
+
+    // The input reader supplies a reusable big-endian view of exactly one
+    // header and handles the allowed type / payload combinations.
+    fun validate(buffer: ByteBuffer, session: Long, seq: Long, data: ByteArray) {
+        require(session != 0L && seq != 0L)
+        require(buffer.getInt(0) == MAGIC && buffer.get(4).toInt() == VERSION)
+        require(buffer.get(5).toInt() == 0 && buffer.get(7).toInt() == 0)
+        require(buffer.getLong(8) == session && buffer.getLong(16) == seq)
+        require(buffer.getInt(24) == data.size && buffer.getInt(28) == checksum(buffer.array(), data))
     }
 
     fun encode(kind: Int, session: Long, seq: Long): ByteArray {

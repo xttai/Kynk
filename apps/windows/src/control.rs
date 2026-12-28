@@ -1,3 +1,4 @@
+use rustinput_config::{Chord, Shortcuts};
 use rustinput_connection::usb::Report;
 use rustinput_core::monitor::Monitor;
 use rustinput_device::{Status, Transport};
@@ -14,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 #[derive(Clone, Copy)]
 enum Trigger {
-    Hotkey(Instant),
+    Hotkey(Instant, Chord),
     Dashboard,
     Tray,
 }
@@ -30,21 +31,21 @@ impl SwitchGate {
     fn start(&mut self, trigger: Trigger, cancel: &AtomicBool) -> bool {
         // A queued hotkey may arrive after the hook, focus loss or Stop
         // already ended the same session. Use the time the key was pressed.
-        if let (Trigger::Hotkey(pressed), Some(returned)) = (trigger, self.returned)
+        if let (Trigger::Hotkey(pressed, _), Some(returned)) = (trigger, self.returned)
             && pressed.saturating_duration_since(returned) < Duration::from_millis(300)
         {
             return false;
         }
         if self.running {
-            if matches!(trigger, Trigger::Hotkey(_)) {
+            if matches!(trigger, Trigger::Hotkey(..)) {
                 cancel.store(true, Ordering::Release);
             }
             return false;
         }
         cancel.store(false, Ordering::Release);
         self.last_request = Some(match trigger {
-            Trigger::Hotkey(_) => "全局快捷键",
-            Trigger::Dashboard => "控制台",
+            Trigger::Hotkey(..) => "全局快捷键",
+            Trigger::Dashboard => "键鼠转发",
             Trigger::Tray => "托盘菜单",
         });
         self.running = true;
@@ -70,6 +71,14 @@ pub struct Control {
 use rustinput_core::Preferences;
 use tauri::{AppHandle, Manager};
 impl Control {
+    pub fn save_shortcuts(&self, prefs: &Preferences, keys: Shortcuts) -> Result<(), String> {
+        let gate = self.switch.lock().unwrap();
+        if gate.running {
+            return Err("请先返回电脑再修改快捷键".into());
+        }
+        prefs.save_shortcuts(keys)
+    }
+
     pub fn busy(&self) -> bool {
         self.switch.lock().unwrap().running
     }
@@ -84,7 +93,7 @@ impl Control {
     }
 }
 
-type ControlStatus = (
+pub type ControlStatus = (
     bool,
     Option<String>,
     Option<(String, f64)>,
@@ -92,7 +101,6 @@ type ControlStatus = (
     Option<&'static str>,
 );
 
-#[tauri::command]
 pub fn control_status(
     control: tauri::State<Control>,
     link: tauri::State<crate::link::Link>,
@@ -125,8 +133,8 @@ pub fn start_control(app: AppHandle, key: String) {
     launch(app, Some(key), Trigger::Dashboard);
 }
 
-pub fn toggle(app: AppHandle, pressed: Instant) {
-    launch(app, None, Trigger::Hotkey(pressed));
+pub fn toggle(app: AppHandle, chord: Chord, pressed: Instant) {
+    launch(app, None, Trigger::Hotkey(pressed, chord));
 }
 
 pub fn from_tray(app: AppHandle) {
@@ -138,14 +146,17 @@ fn launch(app: AppHandle, requested: Option<String>, trigger: Trigger) {
         return;
     }
     let control = app.state::<Control>();
-    if control.quitting.load(Ordering::Acquire)
-        || !control
-            .switch
-            .lock()
-            .unwrap()
-            .start(trigger, &control.cancel)
     {
-        return;
+        let mut gate = control.switch.lock().unwrap();
+        // A registration can still have queued messages during a change.
+        if let Trigger::Hotkey(_, chord) = trigger
+            && app.state::<Preferences>().shortcuts().global_switch() != Some(chord)
+        {
+            return;
+        }
+        if control.quitting.load(Ordering::Acquire) || !gate.start(trigger, &control.cancel) {
+            return;
+        }
     }
     // A tray menu temporarily owns the foreground until it closes.
     let origin =
@@ -249,6 +260,7 @@ async fn session(
         None
     };
     let keys = app.state::<Preferences>().shortcuts();
+    // The captured session always needs its local return chord.
     let hint = crate::hotkeys::label(keys.device);
     let outbound = tx.clone();
     let (done, finished) = tokio::sync::oneshot::channel();
@@ -262,7 +274,7 @@ async fn session(
         if cancel.load(Ordering::Acquire)
             || outbound.is_closed()
             || monitor.suspended()
-            || monitor.snapshot().selected.as_ref() != Some(&key)
+            || !monitor.is_selected(&key)
         {
             let _ = done.send(Ok(()));
             return;
@@ -276,7 +288,7 @@ async fn session(
         };
         let tx = outbound;
         let mut check = Instant::now();
-        let mut active = !monitor.suspended() && monitor.snapshot().selected.as_ref() == Some(&key);
+        let mut active = !monitor.suspended() && monitor.is_selected(&key);
         // Dropping the receiver on any exit revokes an in-flight activation.
         let (ack, mut attached) = tokio::sync::oneshot::channel();
         let mut activation = Some(Report::Activate(wake, ack));
@@ -287,7 +299,7 @@ async fn session(
             idle_limit,
             || {
                 if check.elapsed().as_millis() >= 100 {
-                    active = monitor.snapshot().selected.as_ref() == Some(&key);
+                    active = monitor.is_selected(&key);
                     check = Instant::now();
                 }
                 if !active
@@ -316,8 +328,7 @@ async fn session(
                         let Some(activate) = activation.take() else {
                             return false;
                         };
-                        if monitor.suspended() || monitor.snapshot().selected.as_ref() != Some(&key)
-                        {
+                        if monitor.suspended() || !monitor.is_selected(&key) {
                             return false;
                         }
                         activate
@@ -358,28 +369,23 @@ fn stop_or_queued_hotkey_cannot_reenter_a_finished_session() {
     let cancel = AtomicBool::new(false);
     let mut gate = SwitchGate::default();
     let first = Instant::now();
+    let hotkey = |at| Trigger::Hotkey(at, Shortcuts::default().device);
     assert!(gate.last_request.is_none());
-    assert!(gate.start(Trigger::Hotkey(first), &cancel));
+    assert!(gate.start(hotkey(first), &cancel));
     assert!(!gate.start(Trigger::Dashboard, &cancel));
     assert!(!cancel.load(Ordering::Acquire));
-    assert!(!gate.start(Trigger::Hotkey(Instant::now()), &cancel));
+    assert!(!gate.start(hotkey(Instant::now()), &cancel));
     assert!(cancel.load(Ordering::Acquire));
     gate.finish();
     let returned = gate.returned.unwrap();
-    assert!(!gate.start(Trigger::Hotkey(first), &cancel));
-    assert!(!gate.start(
-        Trigger::Hotkey(returned + Duration::from_millis(210)),
-        &cancel
-    ));
+    assert!(!gate.start(hotkey(first), &cancel));
+    assert!(!gate.start(hotkey(returned + Duration::from_millis(210)), &cancel));
     assert_eq!(gate.last_request, Some("全局快捷键"));
-    assert!(gate.start(
-        Trigger::Hotkey(returned + Duration::from_millis(310)),
-        &cancel
-    ));
+    assert!(gate.start(hotkey(returned + Duration::from_millis(310)), &cancel));
     assert!(!cancel.load(Ordering::Acquire));
     gate.finish();
     assert!(gate.start(Trigger::Dashboard, &cancel));
-    assert_eq!(gate.last_request, Some("控制台"));
+    assert_eq!(gate.last_request, Some("键鼠转发"));
     gate.finish();
     assert!(gate.start(Trigger::Tray, &cancel));
     assert_eq!(gate.last_request, Some("托盘菜单"));

@@ -1,6 +1,6 @@
 import {useText} from './i18n'
 import {useLayoutEffect,useState} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {android,invoke} from './platform'
 
 const palette=[
   ['蓝色','#0078d4'],['青绿','#008575'],['紫色','#8764b8'],
@@ -26,7 +26,7 @@ export function useAppearance(){
     if(!saved||(!localStorage.getItem('accentVersion')&&saved==='#0078d4'))return '#e45301'
     return /^#[0-9a-f]{6}$/i.test(saved)?saved:'#e45301'
   })
-  const [follow,setFollow]=useState(localStorage.getItem('followAccent')==='true')
+  const [follow,setFollow]=useState(!android&&localStorage.getItem('followAccent')==='true')
   const [windowsColor,setWindowsColor]=useState('#e45301')
   useLayoutEffect(()=>{
     localStorage.setItem('followAccent',String(follow))
@@ -39,6 +39,12 @@ export function useAppearance(){
   const [osDark,setOsDark]=useState(system.matches)
   const dark=mode==='system'?osDark:mode==='dark'
   useLayoutEffect(()=>{
+    if(android){
+      const changed=(e:Event)=>setOsDark((e as CustomEvent<boolean>).detail)
+      void invoke<boolean>('system_dark').then(setOsDark)
+      window.addEventListener('kynk-dark',changed)
+      return ()=>window.removeEventListener('kynk-dark',changed)
+    }
     const changed=()=>setOsDark(system.matches)
     system.addEventListener('change',changed)
     return ()=>system.removeEventListener('change',changed)
@@ -69,17 +75,17 @@ export function useAppearance(){
 export function Appearance({mode,setMode,accent,setAccent,follow,setFollow,motion,setMotion}:ReturnType<typeof useAppearance>){
   const t=useText()
   return <><h3>{t("外观")}</h3><section>
-    <label className="row"><div>{t("应用主题")}<small>{t("同步更改标题栏和所有页面")}</small></div>
+    <label className="row"><div>{t("应用主题")}<small>{t(android?"同步更改系统栏和所有页面":"同步更改标题栏和所有页面")}</small></div>
       <select value={mode} onChange={e=>setMode(e.target.value)}>
         <option value="system">{t("跟随系统")}</option><option value="light">{t("亮色")}</option><option value="dark">{t("暗色")}</option>
       </select>
     </label>
-    <label className="row"><div>{t("界面动画")}<small>{t("开启时跟随 Windows 动画效果设置")}</small></div>
+    <label className="row"><div>{t("界面动画")}<small>{t(android?"开启时跟随系统动画设置":"开启时跟随 Windows 动画效果设置")}</small></div>
       <input type="checkbox" role="switch" checked={motion} onChange={e=>setMotion(e.target.checked)}/>
     </label>
-    <label className="row"><div>{t("使用 Windows 强调色")}<small>{t("跟随「个性化 → 颜色」中的强调色")}</small></div>
+    {!android&&<label className="row"><div>{t("使用 Windows 强调色")}<small>{t("跟随「个性化 → 颜色」中的强调色")}</small></div>
       <input type="checkbox" role="switch" checked={follow} onChange={e=>setFollow(e.target.checked)}/>
-    </label>
+    </label>}
     {!follow&&<><div className="row"><div>{t("强调色")}<small>{t("随主题调整明暗，保持文字清晰")}</small></div>
       <label className="split">{t("自定义")}<input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/></label>
     </div>

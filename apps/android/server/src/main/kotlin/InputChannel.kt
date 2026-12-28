@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 
 internal interface InputDevices : Closeable {
+    // Consume synchronously. The reader reuses this payload on the next frame.
     fun report(kind: Int, data: ByteArray)
 }
 
@@ -19,23 +20,26 @@ internal fun serveInput(
 ) {
     val header = ByteArray(32)
     val buffer = ByteBuffer.wrap(header)
+    val empty = ByteArray(0)
+    val mouse = ByteArray(7)
+    val keyboard = ByteArray(8)
+    val navigation = ByteArray(1)
     var seq = 1L
     var devices: InputDevices? = null
     try {
         while (true) {
             input.readFully(header)
             val kind = header[6].toInt()
-            val expected = when (kind) {
-                1, 5, 7, 8, 9 -> 0
-                3 -> 7
-                4 -> 8
-                6 -> 1
+            val data = when (kind) {
+                1, 5, 7, 8, 9 -> empty
+                3 -> mouse
+                4 -> keyboard
+                6 -> navigation
                 else -> error("Invalid type")
             }
-            require(buffer.getInt(24) == expected)
-            val data = ByteArray(expected)
-            input.readFully(data)
-            require(header.contentEquals(Heartbeat.header(kind, session, seq, data)))
+            require(buffer.getInt(24) == data.size)
+            if (data.isNotEmpty()) input.readFully(data)
+            Heartbeat.validate(buffer, session, seq, data)
             deadline.set(System.nanoTime() + 2_000_000_000L)
             when (kind) {
                 1 -> output.write(Heartbeat.encode(Heartbeat.PONG, session, seq))

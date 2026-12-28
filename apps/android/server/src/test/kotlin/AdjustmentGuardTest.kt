@@ -12,7 +12,7 @@ class AdjustmentGuardTest {
     private val guard = AdjustmentGuard({ level }, ::schedule, { clock })
 
     private fun press(id: Int) {
-        Server.control(id, { reports.add(it.single().toInt()) }, guard) {}
+        Server.control(id, { reports.add(it.single().toInt() and 0xff) }, guard) {}
     }
 
     private fun tick() {
@@ -35,12 +35,62 @@ class AdjustmentGuardTest {
         }
     }
 
+    @Test fun muteCancelsPendingVolumeRetryAndTapsOncePerPress() {
+        press(6)
+        tick()
+        press(9)
+        tick()
+        clock += 1000
+        press(9)
+        assertTrue(scheduled.isEmpty())
+        assertEquals(listOf(16, 0, 128, 0, 128, 0), reports)
+    }
+
     @Test fun lateChangePreventsDuplicate() {
         press(7)
         tick()
         level = Level(4f, 0f, 10f)
         tick()
         assertEquals(listOf(32, 0), reports)
+    }
+
+    @Test fun shortBurstIgnoredByPanelGetsOnlyOneRetry() {
+        for (id in 5..8) {
+            clock += 1000
+            reports.clear()
+            press(id)
+            tick()
+            clock += 90
+            press(id)
+            clock += 50
+            press(id)
+            val (delay, retry) = scheduled.removeFirst()
+            clock += delay - 140
+            retry()
+            val bit = Server.navigationKey(id)
+            assertEquals(List(4) { listOf(bit, 0) }.flatten(), reports)
+            assertTrue(scheduled.isEmpty())
+        }
+    }
+
+    @Test fun recentRepeatOrMovedLevelSuppressesRetry() {
+        press(5)
+        tick()
+        clock = 250
+        press(5)
+        clock = 610
+        press(5)
+        clock = 640
+        scheduled.removeFirst().second()
+        assertEquals(listOf(8, 0, 8, 0, 8, 0), reports)
+        assertTrue(scheduled.isEmpty())
+        press(7)
+        tick()
+        press(7)
+        level = Level(4f, 0f, 10f)
+        tick()
+        assertEquals(listOf(8, 0, 8, 0, 8, 0, 32, 0, 32, 0), reports)
+        assertTrue(scheduled.isEmpty())
     }
 
     @Test fun firstKeyAlreadyWorked() {

@@ -8,7 +8,7 @@ use std::{
 };
 use windows_sys::Win32::{Foundation::*, NetworkManagement::IpHelper::*, System::Threading::*};
 
-fn owner(port: u16) -> io::Result<u32> {
+fn owner(server_port: u16, port: u16) -> io::Result<u32> {
     let mut table = vec![0u32; 1024];
     loop {
         let mut bytes = (table.len() * 4) as u32;
@@ -44,7 +44,7 @@ fn owner(port: u16) -> io::Result<u32> {
             .find(|r| {
                 r.dwLocalAddr == local
                     && r.dwRemoteAddr == local
-                    && u16::from_be(r.dwLocalPort as u16) == 5037
+                    && u16::from_be(r.dwLocalPort as u16) == server_port
                     && u16::from_be(r.dwRemotePort as u16) == port
             })
             .map(|r| r.dwOwningPid)
@@ -57,14 +57,24 @@ fn matches_installation(path: &Path, root: &Path) -> bool {
     matches!((path.canonicalize(),expected.canonicalize()),(Ok(a),Ok(b)) if a==b)
 }
 
+/// Final process exit only. Ordinary stop/start must remain reversible.
+pub fn shutdown_bundled(root: &Path) -> io::Result<bool> {
+    *super::EXITING.write().unwrap() = true;
+    stop_bundled(root)
+}
+
 pub fn stop_bundled(root: &Path) -> io::Result<bool> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 5037));
+    stop_at(root, 5037)
+}
+
+fn stop_at(root: &Path, port: u16) -> io::Result<bool> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut socket = match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => return Ok(true),
         Err(e) => return Err(e),
     };
-    let pid = owner(socket.local_addr()?.port())?;
+    let pid = owner(port, socket.local_addr()?.port())?;
     // SAFETY: this handle is used only for path verification and waiting for exit.
     let process = unsafe {
         OpenProcess(
@@ -104,4 +114,65 @@ pub fn stop_bundled(root: &Path) -> io::Result<bool> {
 fn rejects_unrelated_program() {
     let exe = std::env::current_exe().unwrap();
     assert!(!matches_installation(&exe, exe.parent().unwrap()));
+}
+
+#[test]
+fn isolated_server_shutdown() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        process::{Command, Stdio},
+    };
+    // Run a test listener on an ephemeral port. Never contact the user's ADB.
+    const CHILD: &str = "KYNK_TEST_ADB_LISTENER";
+    if std::env::var_os(CHILD).is_some() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        println!("port={}", listener.local_addr().unwrap().port());
+        let (mut other, _) = listener.accept().unwrap();
+        other
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        assert_eq!(other.read(&mut [0]).unwrap(), 0);
+        let (mut own, _) = listener.accept().unwrap();
+        own.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut request = [0; 13];
+        own.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"0009host:kill");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let exe = root.path().join("platform-tools/adb.exe");
+    std::fs::create_dir(exe.parent().unwrap()).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let mut child = Command::new(exe)
+        .args([
+            "--exact",
+            "service::isolated_server_shutdown",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let port = output
+        .by_ref()
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix("port=")?.parse::<u16>().ok());
+    let stopped = port.map(|port| {
+        let other = stop_at(&root.path().join("unrelated"), port);
+        let own = stop_at(root.path(), port);
+        (other, own)
+    });
+    let status = child.try_wait().unwrap();
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(
+        matches!(stopped, Some((Ok(false), Ok(true)))),
+        "{stopped:?}"
+    );
+    assert!(status.is_some_and(|s| s.success()));
 }

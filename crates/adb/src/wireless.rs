@@ -111,11 +111,12 @@ pub async fn pair(exe: &Path, address: &str, code: &str) -> io::Result<()> {
     if code.len() != 6 || !code.bytes().all(|v| v.is_ascii_digit()) {
         return Err(io::Error::other("请输入手机显示的六位配对码"));
     }
-    let mut child = command(exe, &["pair", &addr.to_string()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut child = super::spawn(
+        command(exe, &["pair", &addr.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )?;
     let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     input.write_all(code.as_bytes()).await?;
     input.write_all(b"\n").await?;

@@ -47,7 +47,6 @@ p,small,.status,.detail,.tag{color:var(--sub);font-size:13px}
 small{display:block;margin-top:3px}
 section,details,[role=alert]{border:1px solid var(--line);background:var(--surface);border-radius:12px;overflow:hidden}
 .hero{padding:23px 28px;justify-content:space-between;gap:16px;min-height:194px}
-.diagram{width:36%;max-width:242px;flex:none;color:color-mix(in srgb,var(--fg),var(--bg) 30%)}
 .primary{background:var(--accent);color:var(--ink);border:none;font-weight:600;min-width:138px;margin-top:21px;padding:8px 20px}
 .primary:hover{background:color-mix(in srgb,var(--accent),var(--bg) 10%)}
 .row{width:100%;padding:14px 20px;min-height:68px;gap:16px;text-align:left;border:none;border-radius:0}
@@ -106,67 +105,6 @@ form .primary,.actions .primary{margin:0;min-width:94px}
 .manual{margin:24px 0 10px;width:min(100%,310px)}
 .network-hint{margin-top:10px}
 
-/* Shortcut categories sit inside the Android card, below the global binding. */
-.shortcuts{container-type:inline-size}
-.shortcut-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;margin:18px 0 8px}
-.shortcut-heading h3{margin:0}
-.shortcuts [role=tablist]{display:flex;padding:0 6px}
-.shortcuts [role=tab]{
-  position:relative;flex:1;min-width:0;gap:8px;padding:11px 2px;
-  border:none;background:transparent;color:var(--sub);font-size:13px;outline-offset:-4px
-}
-.shortcuts [role=tab]:hover{background:var(--hover);color:var(--fg)}
-.shortcuts [role=tab][aria-selected=true]{color:var(--accent);font-weight:600}
-.shortcuts [role=tab][aria-selected=true]::after{
-  content:"";position:absolute;bottom:-1px;inset-inline:18%;height:3px;border-radius:2px;background:currentColor
-}
-.shortcuts [role=tab][aria-description]::before{
-  content:"";position:absolute;top:8px;right:7px;width:6px;height:6px;background:var(--accent);border-radius:50%
-}
-.binding{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;padding:12px 18px}
-[role=tabpanel] .binding,.shortcut-hint{border-top:1px solid var(--line)}
-.binding .split{row-gap:4px}
-.binding kbd{overflow-wrap:anywhere}
-.keyline{display:grid;align-items:center;grid-template-columns:repeat(4,54px) auto 108px;gap:8px}
-.keyline button{padding:4px 0}
-.keyline select{padding-block:4px}
-.keyline button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent),transparent 88%)}
-.shortcut-hint{display:flex;gap:9px;padding:11px 18px;background:color-mix(in srgb,var(--bg) 45%,transparent);text-wrap:pretty}
-.shortcut-hint i{font-size:15px;align-self:flex-start;margin-top:2px}
-.shortcuts :is(button,select){scroll-margin-block:64px 90px}
-.shortcuts .actions{position:sticky;bottom:0;padding:12px 0;gap:12px;min-height:0;background:color-mix(in srgb,var(--bg),var(--fg) 2%)}
-@container (max-width:630px){
-  .binding{padding:10px 12px;gap:10px}
-  .binding .split{gap:4px}
-  .binding kbd{padding-inline:5px}
-  .keyline{grid-template-columns:repeat(4,40px) auto 98px;gap:5px}
-  .keyline select{padding-inline:5px}
-  .shortcuts [role=tab]{gap:5px}
-  .shortcut-hint{padding-inline:12px}
-  .shortcuts .actions{gap:8px}
-  .shortcuts .actions button{padding-inline:10px}
-}
-@container (max-width:455px){
-  .binding{grid-template-columns:1fr;gap:8px}
-  .keyline{grid-template-columns:repeat(4,1fr) auto 102px}
-  .shortcuts [role=tab] i{display:none}
-  .shortcuts .actions{flex-wrap:wrap;justify-content:flex-end}
-  .shortcuts .actions>div:not(:empty){flex-basis:100%}
-}
-@media(max-height:640px){
-  .page:has(>.tabs){padding-block:8px}
-  .page:has(>.tabs) header{margin-bottom:6px}
-  .page:has(>.tabs) h1{font-size:24px}
-  .shortcut-heading{margin:8px 0 5px}
-  .shortcuts [role=tab]{padding-block:8px}
-  .binding{padding-block:clamp(5px,5vh - 20px,12px)}
-  .shortcut-hint,.shortcuts .actions{padding-block:7px}
-}
-@media(forced-colors:active){
-  .shortcuts [role=tab][aria-selected=true]::after,.shortcuts [role=tab][aria-description]::before{background:Highlight}
-  .keyline button[aria-pressed=true]{border-color:Highlight}
-}
-
 /* NavigationView hierarchy and persistent settings selector */
 article{background:color-mix(in srgb,var(--bg),var(--fg) 2%);border:1px solid var(--line);border-radius:16px}
 .tabs{position:sticky;top:0;z-index:2;background:var(--surface);border:1px solid var(--line);padding:4px;border-radius:7px}
@@ -182,7 +120,6 @@ html[lang=en] .manual{width:min(100%,370px)}
 html[lang=en] .row button{flex-shrink:0}
 html[lang=en] .telemetry strong{overflow-wrap:anywhere}
 @media(max-width:890px){
-  html[lang=en] .hero .diagram{width:28%}
   html[lang=en] .tabs button{font-size:12px;overflow-wrap:anywhere}
 }
 

@@ -4,13 +4,13 @@ import org.junit.Assert.*
 
 class ServerTest {
     @Test fun navigationKeys() {
-        val actions = listOf(1, 2, 3, 5, 6, 7, 8)
-        assertEquals(listOf(1, 2, 4, 8, 16, 32, 64), actions.map(Server::navigationKey))
-        assertTrue(Reports.NAVIGATION.endsWith("09ea09e90970096f75019507810295018103c0"))
+        val actions = listOf(1, 2, 3, 5, 6, 7, 8, 9)
+        assertEquals(listOf(1, 2, 4, 8, 16, 32, 64, 128), actions.map(Server::navigationKey))
+        assertTrue(Reports.NAVIGATION.endsWith("09ea09e90970096f09e2750195088102c0"))
     }
     @Test fun rejectUnknownAction() {
         assertThrows(IllegalArgumentException::class.java) { Server.navigationKey(4) }
-        for (id in listOf(-1, 0, 9, 255)) {
+        for (id in listOf(-1, 0, 10, 255)) {
             assertThrows(IllegalArgumentException::class.java) { Server.navigationKey(id) }
             assertThrows(IllegalArgumentException::class.java) {
                 Server.control(id, null) { fail("Unexpected panel") }

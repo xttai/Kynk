@@ -29,7 +29,6 @@ impl Restore {
     }
 }
 
-#[tauri::command]
 pub fn restore_status(
     state: tauri::State<Restore>,
     prefs: tauri::State<Preferences>,
@@ -82,7 +81,7 @@ pub async fn remember(app: &AppHandle, d: &Endpoint) -> io::Result<()> {
     let adb = rustinput_adb::locate(&control.root, &control.settings)?;
     let services = wireless::services(&adb).await.unwrap_or_default();
     let target = describe(&adb, d, &services).await?;
-    if app.state::<Monitor>().snapshot().selected == Some(d.key()) {
+    if app.state::<Monitor>().is_selected(&d.key()) {
         app.state::<Preferences>().remember(target)?;
     }
     Ok(())

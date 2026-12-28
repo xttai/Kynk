@@ -7,7 +7,7 @@ const prefixes = ['无法记忆无线设备：','已暂停检测，无法确认 
 export function translate(value?:string|null):string {
   if(!value) return ''
   const key=value.trim()
-  if(Object.hasOwn(english,key)) return value.replace(key,()=>english[key])
+  if(Object.prototype.hasOwnProperty.call(english,key)) return value.replace(key,()=>english[key])
   for(const prefix of prefixes){
     if(value.startsWith(prefix)) return english[prefix]+translate(value.slice(prefix.length))
   }

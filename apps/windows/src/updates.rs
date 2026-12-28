@@ -265,9 +265,10 @@ pub fn install_update(app: AppHandle, state: State<'_, Updates>) -> Result<()> {
     let control = app.state::<crate::control::Control>();
     if control.busy()
         || app.state::<crate::copy_text::CopyState>().running()
+        || app.state::<crate::audio::AudioState>().running()
         || control.quitting.load(Ordering::Acquire)
     {
-        return Err("请先停止控制和双向复制粘贴");
+        return Err("请先停止控制、音频转发和双向复制粘贴");
     }
     let path: Vec<_> = installer
         .path

@@ -12,7 +12,7 @@ object Server {
         return when (action) {
             1, 2, 3 -> 1 shl (action - 1)
             // Action 4 toggles Quick Settings independently of the UHID device.
-            5, 6, 7, 8 -> 1 shl (action - 2)
+            in 5..9 -> 1 shl (action - 2)
             else -> throw IllegalArgumentException("Unknown HID action")
         }
     }
@@ -21,8 +21,9 @@ object Server {
         action: Int, send: ((ByteArray) -> Unit)?, guard: AdjustmentGuard? = null,
         togglePanel: () -> Unit
     ) {
-        require(action in 1..8)
-        if (action >= 5 && guard != null && send != null) {
+        require(action in 1..9)
+        // Only relative adjustments can be retried. A second mute tap would undo the first.
+        if (action in 5..8 && guard != null && send != null) {
             guard.press(action) { navigate(action, send) }
             return
         }
@@ -67,7 +68,8 @@ object Server {
             println("READY")
             listener.accept().use { socket ->
                 require(socket.peerCredentials.uid in setOf(0,2000))
-                val input = DataInputStream(socket.inputStream)
+                // A header and its payload usually arrive in the same socket read.
+                val input = DataInputStream(socket.inputStream.buffered())
                 val auth = ByteArray(32)
                 input.readFully(auth)
                 require(auth.contentEquals(token.toByteArray()))

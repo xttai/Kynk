@@ -16,8 +16,11 @@ const STOPPING: u8 = 3;
 #[derive(Default)]
 pub struct CopyState(AtomicU8);
 impl CopyState {
+    pub fn status(&self) -> u8 {
+        self.0.load(Acquire)
+    }
     pub fn running(&self) -> bool {
-        self.0.load(Acquire) != OFF
+        self.status() != OFF
     }
 }
 
@@ -65,7 +68,7 @@ pub fn copy_text(app: AppHandle, change: Option<bool>, key: Option<String>) -> R
                 let enabled = || {
                     state.0.load(Acquire) == ACTIVE
                         && !control.quitting.load(Acquire)
-                        && monitor.snapshot().selected.as_ref() == Some(&key)
+                        && monitor.is_selected(&key)
                 };
                 let result = wire::connect(&adb, id, &apk, |mut link| async {
                     let mut seq = desktop::sequence();
@@ -86,5 +89,5 @@ pub fn copy_text(app: AppHandle, change: Option<bool>, key: Option<String>) -> R
             });
         }
     }
-    Ok(state.0.load(Acquire))
+    Ok(state.status())
 }

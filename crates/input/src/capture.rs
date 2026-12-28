@@ -50,6 +50,23 @@ pub enum Event {
     Keyboard([u8; 8]),
 }
 
+const HOME: u8 = 2;
+const VOLUME_MUTE: u8 = 9;
+type NavigationKeys = [(u32, u16); 9];
+
+// Consume both edges locally, including when another button or wheel flag
+// shares this packet. A held middle button still blocks idle return.
+fn route_mouse_buttons(flags: u16, middle_held: &mut bool) -> (u16, Option<Event>) {
+    const DOWN: u16 = RI_MOUSE_MIDDLE_BUTTON_DOWN as u16;
+    const UP: u16 = RI_MOUSE_MIDDLE_BUTTON_UP as u16;
+    let home = flags & DOWN != 0 && !*middle_held;
+    *middle_held = (*middle_held || home) && flags & UP == 0;
+    (
+        flags & !(DOWN | UP),
+        home.then_some(Event::Navigation(HOME)),
+    )
+}
+
 struct IdleTimer {
     limit: Option<Duration>,
     last: Instant,
@@ -115,7 +132,7 @@ impl Drop for ControlStrip {
 pub fn capture(
     strip: &mut ControlStrip,
     switch: (u32, u16),
-    navigation: [(u32, u16); 8],
+    navigation: NavigationKeys,
     idle_limit: Option<Duration>,
     mut active: impl FnMut() -> bool,
     mut send: impl FnMut(Event) -> bool,
@@ -158,7 +175,7 @@ pub fn capture(
                 return Ok(());
             }
             if Instant::now() >= deadline || (!foreground.is_null() && foreground != previous) {
-                return Err("控制窗口未取得焦点，请重新按切换快捷键");
+                return Err("控制窗口未取得焦点，请重新开始控制");
             }
             if PeekMessageW(&mut pending, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if pending.message == WM_QUIT {
@@ -190,9 +207,9 @@ pub fn capture(
         }
         guard.clipped = true;
         ShowCursor(0);
-        let repeat_keys = std::array::from_fn(|i| navigation[i + 4].1);
-        let keyboard = crate::foreground::Keyboard::attach(hwnd, repeat_keys)?;
+        let keyboard = crate::foreground::Keyboard::attach(hwnd)?;
         let mut pointer = Pointer::default();
+        let mut middle_held = false;
         let mut keys = KeyboardState::new(switch, navigation);
         if !active() || GetForegroundWindow() != hwnd || !send(Event::Entered) {
             return Ok(());
@@ -217,11 +234,17 @@ pub fn capture(
                 0,
                 null(),
                 0,
-                if pointer.pending() { 1 } else { 20 },
+                if pointer.pending() {
+                    1
+                } else {
+                    keys.wait_ms(Instant::now())
+                },
                 QS_ALLINPUT,
             );
+            let mut drained = false;
             for _ in 0..128 {
                 if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) == 0 {
+                    drained = true;
                     break;
                 }
                 if msg.message == WM_QUIT || GetForegroundWindow() != hwnd {
@@ -250,7 +273,9 @@ pub fn capture(
                             info.usButtonFlags,
                             Instant::now(),
                         );
-                        if info.usButtonFlags != 0
+                        let (buttons, navigation) =
+                            route_mouse_buttons(info.usButtonFlags, &mut middle_held);
+                        if buttons != 0
                             && let Some(report) = keys.mouse_modifiers()
                             && !send(Event::Keyboard(report))
                         {
@@ -259,9 +284,16 @@ pub fn capture(
                         if m.usFlags & 1 == 0 {
                             pointer.motion(m.lLastX, m.lLastY);
                         }
-                        if info.usButtonFlags != 0 {
+                        if buttons != 0 || navigation.is_some() {
                             flush(&mut pointer, &mut send)?;
-                            pointer.buttons(info.usButtonFlags, info.usButtonData as i16);
+                        }
+                        if let Some(event) = navigation
+                            && !send(event)
+                        {
+                            return Err("安卓快捷键发送失败");
+                        }
+                        if buttons != 0 {
+                            pointer.buttons(buttons, info.usButtonData as i16);
                             flush(&mut pointer, &mut send)?;
                         }
                     }
@@ -294,14 +326,50 @@ pub fn capture(
                 flush(&mut pointer, &mut send)?;
                 last = Instant::now();
             }
+            // Drain releases first. Never replay a backlog of adjustment steps.
+            if drained && let Some(event) = keys.tick(Instant::now()) {
+                if GetForegroundWindow() != hwnd || !active() {
+                    return Ok(());
+                }
+                if !send(event) {
+                    return Err("安卓快捷键发送失败");
+                }
+            }
             // Check after draining input so an event arriving right at the
             // deadline wins. Paint, timers and transport activity don't count.
-            if idle.expired(Instant::now(), || pointer.dragging() || keyboard.any_held()) {
+            if idle.expired(Instant::now(), || {
+                middle_held || pointer.dragging() || keyboard.any_held()
+            }) {
                 return Ok(());
             }
         }
     }
     Ok(())
+}
+
+#[test]
+fn middle_button_sends_home_once_and_preserves_other_mouse_input() {
+    let mut held = false;
+    let down = RI_MOUSE_MIDDLE_BUTTON_DOWN as u16;
+    let up = RI_MOUSE_MIDDLE_BUTTON_UP as u16;
+    let wheel = RI_MOUSE_WHEEL as u16;
+    let left = RI_MOUSE_LEFT_BUTTON_DOWN as u16;
+    assert_eq!(route_mouse_buttons(up, &mut held), (0, None));
+    assert_eq!(
+        route_mouse_buttons(down, &mut held),
+        (0, Some(Event::Navigation(2)))
+    );
+    assert!(held);
+    assert_eq!(route_mouse_buttons(down, &mut held), (0, None));
+    assert_eq!(route_mouse_buttons(wheel, &mut held), (wheel, None));
+    assert!(held);
+    assert_eq!(route_mouse_buttons(up | left, &mut held), (left, None));
+    assert!(!held);
+    assert_eq!(
+        route_mouse_buttons(down | wheel | up, &mut held),
+        (wheel, Some(Event::Navigation(2)))
+    );
+    assert!(!held);
 }
 
 #[test]
@@ -331,9 +399,18 @@ fn idle_timeout_counts_only_real_input_and_respects_holds() {
     assert!(!timer.expired(at(86400), || panic!("disabled timer checked the keyboard")));
 }
 
+const REPEAT_DELAY: Duration = Duration::from_millis(250);
+
+struct Adjustment {
+    id: u8,
+    chord: (u32, u16),
+    next: Instant,
+}
+
 struct KeyboardState {
     switch: (u32, u16),
-    navigation: [(u32, u16); 8],
+    adjustment: Option<Adjustment>,
+    navigation: NavigationKeys,
     routing: [KeyRoute; 256],
     pressed: Pressed,
     mods: u8,
@@ -341,9 +418,10 @@ struct KeyboardState {
 }
 
 impl KeyboardState {
-    fn new(switch: (u32, u16), navigation: [(u32, u16); 8]) -> Self {
+    fn new(switch: (u32, u16), navigation: NavigationKeys) -> Self {
         Self {
             switch,
+            adjustment: None,
             navigation,
             routing: [KeyRoute::Idle; 256],
             pressed: Pressed::default(),
@@ -352,8 +430,33 @@ impl KeyboardState {
         }
     }
 
+    fn wait_ms(&self, now: Instant) -> u32 {
+        self.adjustment.as_ref().map_or(20, |held| {
+            let at = held.next;
+            at.saturating_duration_since(now)
+                .as_micros()
+                .div_ceil(1000)
+                .min(20) as u32
+        })
+    }
+
+    fn tick(&mut self, now: Instant) -> Option<Event> {
+        let held = self.adjustment.as_mut()?;
+        if now < held.next {
+            return None;
+        }
+        // Schedule from the actual dispatch. A late Windows wakeup must not
+        // shorten the next step or cause a burst after a stall.
+        let interval = Duration::from_millis(if held.id <= 6 { 60 } else { 45 });
+        held.next = now + interval;
+        Some(Event::Navigation(held.id))
+    }
+
     fn key(&mut self, k: Key) -> Option<Event> {
         let chord = (modifiers(self.mods), k.vk);
+        if !k.down && self.adjustment.as_ref().is_some_and(|a| a.chord.1 == k.vk) {
+            self.adjustment = None;
+        }
         match route(
             &mut self.routing,
             chord,
@@ -362,12 +465,31 @@ impl KeyboardState {
             &self.navigation,
         ) {
             Action::Switch => return Some(Event::Return),
-            Action::Navigate(n) => return Some(Event::Navigation(n)),
+            Action::Navigate(n) => {
+                if (5..=8).contains(&n) {
+                    self.adjustment = Some(Adjustment {
+                        id: n,
+                        chord,
+                        next: Instant::now() + REPEAT_DELAY,
+                    });
+                } else if n == VOLUME_MUTE && self.adjustment.as_ref().is_some_and(|a| a.id <= 6) {
+                    // A pending volume step could immediately unmute Android.
+                    self.adjustment = None;
+                }
+                return Some(Event::Navigation(n));
+            }
             Action::Ignore => return None,
             Action::Forward => {}
         }
         let data = self.pressed.key(k.scan, k.extended, k.down)?;
         self.mods = data[0];
+        if self
+            .adjustment
+            .as_ref()
+            .is_some_and(|a| a.chord.0 != modifiers(self.mods))
+        {
+            self.adjustment = None;
+        }
         if defer_prefix(&self.sent, &data, self.switch.0) {
             return None;
         }
@@ -417,7 +539,6 @@ enum KeyRoute {
     Idle,
     Forward,
     Consumed,
-    Adjust(u8, Instant),
 }
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -444,19 +565,9 @@ fn route(
     };
     if !down {
         return match std::mem::replace(slot, KeyRoute::Idle) {
-            KeyRoute::Consumed | KeyRoute::Adjust(..) => Action::Ignore,
+            KeyRoute::Consumed => Action::Ignore,
             _ => Action::Forward,
         };
-    }
-    if let KeyRoute::Adjust(id, last) = slot {
-        // A changed modifier must never turn an auto-repeat into a different action.
-        if navigation[usize::from(*id) - 1] != chord {
-            *slot = KeyRoute::Consumed;
-        } else if last.elapsed() >= Duration::from_millis(100) {
-            *last = Instant::now();
-            return Action::Navigate(*id);
-        }
-        return Action::Ignore;
     }
     if *slot != KeyRoute::Idle {
         return Action::Ignore;
@@ -466,15 +577,11 @@ fn route(
         return Action::Switch;
     }
     if let Some(i) = navigation.iter().position(|&c| c == chord) {
-        let id = i as u8 + 1;
-        if (5..=8).contains(&id) {
-            *slot = KeyRoute::Adjust(id, Instant::now());
-        }
-        return Action::Navigate(id);
+        return Action::Navigate(i as u8 + 1);
     }
     // Android launchers do not consistently bind Meta+D to Home.
     if chord == (8, 0x44) {
-        return Action::Navigate(2);
+        return Action::Navigate(HOME);
     }
     *slot = KeyRoute::Forward;
     Action::Forward
@@ -533,7 +640,7 @@ mod win_tests {
     use super::*;
     use Event::{Keyboard, Navigation, Return};
 
-    const NAV: [(u32, u16); 8] = [
+    const NAV: NavigationKeys = [
         (0, 114),
         (0, 113),
         (0, 112),
@@ -542,6 +649,7 @@ mod win_tests {
         (0, 117),
         (0, 118),
         (0, 119),
+        (0, 120),
     ];
     const SWITCH: (u32, u16) = (3, 83);
     const LEFT: Key = down(91, 0x5b, true);
@@ -570,27 +678,61 @@ mod win_tests {
         Keyboard([mask, 0, 0, 0, 0, 0, 0, 0])
     }
 
-    fn allow_repeat(state: &mut KeyboardState, key: Key) {
-        let KeyRoute::Adjust(_, last) = &mut state.routing[key.vk as usize] else {
-            panic!("Expected a held adjustment key");
-        };
-        *last -= Duration::from_millis(120);
-    }
-
     #[test]
-    fn quick_settings_and_adjustments_consume_the_function_keys() {
+    fn android_function_keys_only_repeat_volume_and_brightness_steps() {
         let mut state = KeyboardState::new(SWITCH, NAV);
-        for id in 4..=8u8 {
+        for id in 4..=9u8 {
             let key = down(111 + u16::from(id), 0x3a + u16::from(id), false);
             assert_eq!(state.key(key), Some(Navigation(id)));
             assert_eq!(state.key(key), None);
-            if id >= 5 {
-                allow_repeat(&mut state, key);
-                assert_eq!(state.key(key), Some(Navigation(id)));
+            if (5..=8).contains(&id) {
+                let due = state.adjustment.as_ref().unwrap().next;
+                assert_eq!(state.wait_ms(due - Duration::from_millis(3)), 3);
+                assert_eq!(state.tick(due - Duration::from_millis(1)), None);
+                assert_eq!(state.tick(due), Some(Navigation(id)));
+                let step = Duration::from_millis(if id <= 6 { 60 } else { 45 });
+                for i in 1..=12 {
+                    assert_eq!(state.tick(due + step * i), Some(Navigation(id)));
+                }
+                let late = due + Duration::from_secs(2);
+                assert_eq!(state.tick(late), Some(Navigation(id)));
+                assert_eq!(state.tick(late + step - Duration::from_millis(1)), None);
+                assert_eq!(state.tick(late + step), Some(Navigation(id)));
+            } else {
+                assert!(state.adjustment.is_none());
             }
             assert_eq!(state.key(up(key)), None);
+            assert_eq!(state.tick(Instant::now() + Duration::from_secs(10)), None);
             assert_eq!(replay(&mut state, &[key, up(key)]), [Navigation(id)]);
         }
+    }
+
+    #[test]
+    fn mute_stops_held_volume_and_respects_a_custom_binding() {
+        let volume = down(117, 0x40, false);
+        let mute = down(120, 0x43, false);
+        let mut state = KeyboardState::new(SWITCH, NAV);
+        assert_eq!(
+            replay(&mut state, &[volume, mute, mute, up(mute), volume]),
+            [Navigation(6), Navigation(9)]
+        );
+        assert_eq!(state.tick(Instant::now() + Duration::from_secs(1)), None);
+        assert_eq!(state.key(up(volume)), None);
+        let mut nav = NAV;
+        nav[8] = (2, 120);
+        let mut state = KeyboardState::new(SWITCH, nav);
+        let ctrl = down(162, 0x1d, false);
+        assert_eq!(
+            replay(
+                &mut state,
+                &[mute, up(mute), ctrl, mute, up(ctrl), up(mute)]
+            ),
+            [
+                Keyboard([0, 0, 66, 0, 0, 0, 0, 0]),
+                Keyboard([0; 8]),
+                Navigation(9)
+            ]
+        );
     }
 
     #[test]
@@ -606,11 +748,26 @@ mod win_tests {
             [Keyboard([0, 0, 62, 0, 0, 0, 0, 0]), Keyboard([0; 8])]
         );
         assert_eq!(replay(&mut state, &[ctrl, f6, up(ctrl)]), [Navigation(5)]);
-        allow_repeat(&mut state, f6);
+        assert_eq!(state.tick(Instant::now() + Duration::from_secs(1)), None);
         assert_eq!(
             replay(&mut state, &[f6, up(f6), f6, up(f6)]),
             [Navigation(6)]
         );
+    }
+
+    #[test]
+    fn reversing_adjustment_never_resumes_the_old_direction() {
+        let mut state = KeyboardState::new(SWITCH, NAV);
+        let lower = down(118, 0x41, false);
+        let raise = down(119, 0x42, false);
+        assert_eq!(
+            replay(&mut state, &[lower, raise, up(lower)]),
+            [Navigation(7), Navigation(8)]
+        );
+        let due = state.adjustment.as_ref().unwrap().next;
+        assert_eq!(state.tick(due), Some(Navigation(8)));
+        assert_eq!(state.key(up(raise)), None);
+        assert_eq!(state.tick(due + Duration::from_secs(1)), None);
     }
 
     #[test]

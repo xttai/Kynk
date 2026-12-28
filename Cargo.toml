@@ -6,7 +6,23 @@ members = ["apps/windows","crates/*"]
 authors = ["xuan_"]
 license = "MIT"
 edition = "2024"
-version = "0.3.7"
+version = "0.4.0"
 
 [profile.dev]
 debug = 0
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Keep the latency-sensitive input path optimized for speed.
+[profile.release.package.rustinput-input]
+opt-level = 3
+
+[profile.release.package.rustinput-connection]
+opt-level = 3
+
+[profile.release.package.rustinput-protocol]
+opt-level = 3

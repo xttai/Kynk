@@ -2,7 +2,6 @@ use super::run;
 use std::{io, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
     time::timeout,
 };
 
@@ -30,25 +29,20 @@ where
     let mut port = None;
     let result = async {
         run(exe, &["-t", &id, "push", local, &remote]).await?;
-        let mut cmd = Command::new(exe);
-        #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
-        let mut child = cmd
-            .kill_on_drop(true)
-            .env_remove("ADB_SERVER_SOCKET")
-            .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-            .env_remove("ANDROID_ADB_SERVER_PORT")
-            .env_remove("ANDROID_SERIAL")
-            .args([
-                "-t",
-                &id,
-                "shell",
-                "-T",
-                &format!("CLASSPATH={remote} app_process / dev.rustinput.server.Server"),
-            ])
+        let mut child = super::spawn(
+            super::command(
+                exe,
+                &[
+                    "-t",
+                    &id,
+                    "shell",
+                    "-T",
+                    &format!("CLASSPATH={remote} app_process / dev.rustinput.server.Server"),
+                ],
+            )
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped()),
+        )?;
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(format!("{token}\n").as_bytes()).await?;
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();

@@ -63,7 +63,7 @@ export function Updates({state,blocked}:{state:ReturnType<typeof useUpdates>,blo
         <i aria-hidden="true">&#xE895;</i>
         <div aria-live="polite">
           <strong>Kynk {version}{update?' → '+update.version:''}</strong>
-          <small>{t(error||(disabled?'请先停止控制和双向复制粘贴':detail))}
+          <small>{t(error||(disabled?'请先停止控制、声音转发和双向复制粘贴':detail))}
             {update&&phase==='available'?' · '+(update.size/1024/1024).toFixed(1)+' MB':''}
           </small>
         </div>

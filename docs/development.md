@@ -1,3 +1,11 @@
+## 0.4.0 · Windows 与 Android 双端发布
+
+Windows 版支持 USB 和无线键鼠控制、双向文本剪贴板及双向音频转发。安卓主控可直接显示并触控另一台安卓设备的画面，也可在后台接收电脑声音。详见[发布说明](releases/v0.4.0.md)。
+
+安卓主控沿用独立 Gradle 构建。运行 `./scripts/build-controller.ps1` 可生成调试 APK。传入 `-ReleaseSigningAlias` 和 Windows 当前用户个人证书库中的证书别名，可构建 Release 变体，使用 Android SDK 的 apksigner 签名并验证。正式包、调试包的签名不同，后续正式更新需要沿用同一签名。发布时只使用正式 APK 和配套校验文件。
+
+推送版本标签后，GitHub Actions 测试并打包 Windows 安装程序，将安装包和校验文件放入发布草稿。在本机验证正式签名的安卓 APK，附加 APK 及同名 `.sha256` 文件。确认四个附件和发布说明后再公开草稿。
+
 ## 0.3.7 在关于页检查 GitHub 更新
 
 在「关于」页点击「检查更新」才会查询 [Kynk 最新正式版](https://github.com/xttai/Kynk/releases/latest)。启动、切页和定时刷新设备状态均不触发检查。Rust 端只接受比当前版本更高的稳定版本号，按固定仓库和文件名获取 Windows x64 安装包及校验文件。更新命令不接收前端指定的网址、文件路径或摘要。下载限定为 HTTPS，检查重定向、文件大小、校验文件中的文件名、SHA-256 及 GitHub 返回的可选摘要。安装包仍未签名。

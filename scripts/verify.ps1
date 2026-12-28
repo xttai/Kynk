@@ -16,6 +16,7 @@ try {
     $offlineArgs = @()
     if ($Offline) { $offlineArgs += '--offline' }
     if ($Target -ne 'Android') {
+        & "$PSScriptRoot/prepare-scrcpy.ps1" -Destination target/debug -Offline:$Offline
         Push-Location apps/windows/ui
         try {
             Invoke-CheckedBuild npm.cmd (@('ci','--no-audit','--no-fund') + $offlineArgs)

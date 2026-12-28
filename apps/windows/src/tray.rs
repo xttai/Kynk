@@ -150,14 +150,17 @@ unsafe fn install(hwnd: HWND) -> bool {
 unsafe fn menu(hwnd: HWND) -> i32 {
     // SAFETY: temporary popup belongs to this thread until TrackPopupMenu returns.
     unsafe {
+        let mut point = POINT::default();
+        GetCursorPos(&mut point);
+        SetForegroundWindow(hwnd);
+        if crate::popup::show(hwnd, point) {
+            return 0;
+        }
         let popup = CreatePopupMenu();
         if popup.is_null() {
             return 0;
         }
         crate::popup::populate(popup);
-        let mut point = POINT::default();
-        GetCursorPos(&mut point);
-        SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenu(
             popup,
             TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -187,9 +190,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         static RESTART: OnceLock<u32> = OnceLock::new();
         let restart = *RESTART.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated")));
         match msg {
-            WM_MEASUREITEM | WM_DRAWITEM if wp == 0 && lp != 0 => {
-                crate::popup::render(hwnd, msg, lp)
-            }
             _ if msg == WM_APP + 24 => {
                 if let Some(app) = APP.get() {
                     quit_app(app.clone());
@@ -225,11 +225,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Shell_NotifyIconW(NIM_DELETE, &identity(hwnd));
                 0
             }
-            CALLBACK if wp == 1 => {
-                let cmd = match lp as u32 {
-                    WM_LBUTTONUP => 1,
-                    WM_RBUTTONUP => menu(hwnd),
-                    _ => 0,
+            CALLBACK | crate::popup::COMMAND if msg == crate::popup::COMMAND || wp == 1 => {
+                let cmd = if msg == crate::popup::COMMAND {
+                    wp as i32
+                } else {
+                    match lp as u32 {
+                        WM_LBUTTONUP => 1,
+                        WM_RBUTTONUP => menu(hwnd),
+                        _ => 0,
+                    }
                 };
                 if cmd != 0
                     && let Some(app) = APP.get()
@@ -305,17 +309,7 @@ pub fn quit_app(app: AppHandle) {
     control.stop();
     // Bound shutdown even when the ADB or notification thread is unresponsive.
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        while (app.state::<Control>().busy()
-            || app
-                .state::<crate::link::Link>()
-                .running
-                .load(Ordering::Acquire)
-            || app.state::<crate::copy_text::CopyState>().running())
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(std::time::Duration::from_millis(40));
-        }
+        crate::adb_service::shutdown(&app);
         let hwnd = OWNER.load(Ordering::Acquire) as HWND;
         if !hwnd.is_null() {
             unsafe {

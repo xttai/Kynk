@@ -1,6 +1,6 @@
 # 参与 Kynk 开发
 
-请先参考 [README 中的构建步骤](README.md#构建)。Windows 客户端位于 `apps/windows`，Rust 核心库位于 `crates`，Android Server 和协议模块位于 `apps/android`。
+请先参考 [Windows 构建步骤](README.zh-CN.md#构建) 和 [安卓主控构建说明](README.zh-CN.md#安卓控制安卓)。Windows 客户端位于 `apps/windows`，Rust 核心库位于 `crates`，安卓主控、被控端服务和协议模块位于 `apps/android`。
 
 ## 报告问题
 

@@ -14,6 +14,7 @@ use windows_sys::Win32::{
 };
 
 struct Registration {
+    chord: Chord,
     thread_id: u32,
     join: Option<thread::JoinHandle<()>>,
 }
@@ -29,7 +30,9 @@ impl Drop for Registration {
 }
 
 fn register(app: AppHandle, chord: Chord) -> Result<Registration, String> {
-    listen(chord, move |pressed| control::toggle(app.clone(), pressed))
+    listen(chord, move |pressed| {
+        control::toggle(app.clone(), chord, pressed)
+    })
 }
 
 fn press_time(chord: Chord, msg: &MSG, now: u32) -> Option<Instant> {
@@ -76,6 +79,7 @@ fn listen(
         .flatten()
         .ok_or("全局快捷键已被占用或由系统保留，请更换组合")?;
     Ok(Registration {
+        chord,
         thread_id,
         join: Some(join),
     })
@@ -83,14 +87,34 @@ fn listen(
 
 #[derive(Default)]
 pub struct Hotkeys(Mutex<Option<Registration>>);
+
+fn apply(
+    current: &mut Option<Registration>,
+    keys: Shortcuts,
+    register: impl FnOnce(Chord) -> Result<Registration, String>,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    keys.validate()?;
+    let desired = keys.global_switch();
+    if desired == current.as_ref().map(|r| r.chord) {
+        return save();
+    }
+    // A failed registration or save leaves the previous shortcut active.
+    let next = desired.map(register).transpose()?;
+    save()?;
+    *current = next;
+    Ok(())
+}
+
 pub fn init(app: &AppHandle) {
     let keys = app.state::<Preferences>().shortcuts();
-    match keys
-        .validate()
-        .and_then(|_| register(app.clone(), keys.device))
-    {
-        Ok(r) => *app.state::<Hotkeys>().0.lock().unwrap() = Some(r),
-        Err(e) => app.state::<Control>().notice(e),
+    if let Err(e) = apply(
+        &mut app.state::<Hotkeys>().0.lock().unwrap(),
+        keys,
+        |chord| register(app.clone(), chord),
+        || Ok(()),
+    ) {
+        app.state::<Control>().notice(e);
     }
 }
 
@@ -100,19 +124,16 @@ pub fn shortcuts(app: AppHandle, change: Option<Shortcuts>) -> Result<(Shortcuts
     let state = app.state::<Hotkeys>();
     let mut current = state.0.lock().unwrap();
     if let Some(keys) = change {
-        if app.state::<Control>().busy() {
+        let control = app.state::<Control>();
+        if control.busy() {
             return Err("请先返回电脑再修改快捷键".into());
         }
-        keys.validate()?;
-        let next = if current.is_none() || keys.device != prefs.shortcuts().device {
-            Some(register(app.clone(), keys.device)?)
-        } else {
-            None
-        };
-        prefs.save_shortcuts(keys)?;
-        if next.is_some() {
-            *current = next;
-        }
+        apply(
+            &mut current,
+            keys,
+            |chord| register(app.clone(), chord),
+            || control.save_shortcuts(&prefs, keys),
+        )?;
     }
     Ok((prefs.shortcuts(), current.is_some()))
 }
@@ -192,6 +213,31 @@ fn registration_conflict_and_release() {
         0
     );
     rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-    drop(first);
-    assert!(listen(chord, |_| {}).is_ok());
+    let enabled = Shortcuts {
+        device: chord,
+        ..Shortcuts::default()
+    };
+    let disabled = Shortcuts {
+        global_enabled: false,
+        ..enabled
+    };
+    let mut current = Some(first);
+    let register = |chord| listen(chord, |_| {});
+    assert!(apply(&mut current, disabled, register, || Err("save".into())).is_err());
+    assert!(register(chord).is_err());
+    apply(&mut current, disabled, register, || Ok(())).unwrap();
+    assert!(current.is_none());
+    let other = register(chord).unwrap();
+    // Starting disabled or changing Android actions must not claim the chord.
+    apply(&mut current, disabled, register, || Ok(())).unwrap();
+    assert!(
+        apply(&mut current, enabled, register, || panic!(
+            "saved on conflict"
+        ))
+        .is_err()
+    );
+    assert!(current.is_none());
+    drop(other);
+    apply(&mut current, enabled, register, || Ok(())).unwrap();
+    assert!(current.is_some());
 }

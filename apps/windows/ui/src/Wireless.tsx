@@ -1,6 +1,6 @@
 import {useText} from './i18n'
 import {useState,useEffect} from 'react'
-import {invoke} from '@tauri-apps/api/core'
+import {invoke} from './platform'
 type Service=['pair'|'connect'|'legacy',string]
 const titles={pair:'配对端口',connect:'无线调试',legacy:'传统 TCP'}
 export function Wireless({busy,devices}:{busy:boolean,devices:()=>void}){

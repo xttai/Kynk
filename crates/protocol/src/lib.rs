@@ -36,8 +36,8 @@ pub fn header(kind: u8, session: u64, seq: u64, data: &[u8]) -> Result<[u8; HEAD
     if seq == 0 {
         return Err(Error::Sequence);
     }
-    // Back, Home, Recents, Quick Settings, Volume -/+, Brightness -/+.
-    if kind == 6 && !(1..=8).contains(&data[0]) {
+    // Back, Home, Recents, Quick Settings, Volume -/+, Brightness -/+, Volume Mute.
+    if kind == 6 && !(1..=9).contains(&data[0]) {
         return Err(Error::Kind);
     }
     let mut bytes = [0; HEADER];
@@ -83,10 +83,10 @@ fn wake_release_and_attach_have_no_payload() {
 }
 #[test]
 fn navigation_payload() {
-    for n in 1..=8 {
+    for n in 1..=9 {
         assert!(header(6, 1, 1, &[n]).is_ok());
     }
-    for bad in [&[][..], &[0], &[9], &[255], &[1, 2]] {
+    for bad in [&[][..], &[0], &[10], &[255], &[1, 2]] {
         assert!(header(6, 1, 1, bad).is_err());
     }
 }

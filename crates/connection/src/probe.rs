@@ -1,6 +1,14 @@
 use super::usb::*;
 use std::{path::PathBuf, time::Duration};
 
+fn test_apk() -> PathBuf {
+    std::env::var_os("RI_TEST_APK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk")
+        })
+}
+
 async fn attach(tx: &Sender<Report>) {
     let (ack, attached) = tokio::sync::oneshot::channel();
     tx.send(Report::Activate(false, ack)).await.unwrap();
@@ -13,7 +21,7 @@ async fn idle_attach_release() {
     let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
     let adb =
         PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
-    let apk = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/kynk-server.apk");
+    let apk = test_apk();
     let path = adb.clone();
     let (tx, rx) = channel(8);
     let (done, result) = tokio::sync::oneshot::channel();
@@ -67,6 +75,98 @@ async fn idle_attach_release() {
     .await
     .unwrap();
     result.await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "explicit idle tablet only, repeatedly attaches UHID and sends neutral reports"]
+async fn neutral_session_stress() {
+    use std::time::Instant;
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = test_apk();
+    let mut cold = Vec::new();
+    let mut warm = Vec::new();
+    let mut rtt = Vec::new();
+    let mut drain = Vec::new();
+    // Short mode compares cold starts. Soak mode keeps one process and
+    // tunnel alive across active bursts and several idle heartbeats.
+    let (channels, cycles, bursts, pause_ms) = if std::env::var_os("RI_TEST_SOAK").is_some() {
+        (1, 30, 32, 2500)
+    } else {
+        (5, 8, 4, 140)
+    };
+    let start = Instant::now();
+    for _ in 0..channels {
+        let (tx, rx) = channel(64);
+        let (ready, connected) = tokio::sync::oneshot::channel();
+        let begin = Instant::now();
+        let session = run_measured(
+            &adb,
+            id,
+            &apk,
+            rx,
+            move || {
+                let _ = ready.send(begin.elapsed().as_micros());
+            },
+            |t| rtt.push(t.as_micros()),
+        );
+        // A disconnect also closes the queue and pending acknowledgements.
+        // Let the session finish cleaning up its tunnel before failing the test.
+        let send = async {
+            cold.push(connected.await.ok()?);
+            for _ in 0..cycles {
+                let now = Instant::now();
+                let (ack, attached) = tokio::sync::oneshot::channel();
+                tx.send(Report::Activate(false, ack)).await.ok()?;
+                attached.await.ok()?;
+                warm.push(now.elapsed().as_micros());
+                // Alternate so no two mouse reports can be coalesced.
+                for _ in 0..bursts {
+                    for _ in 0..64 {
+                        tx.send(Report::Mouse([0; 7])).await.ok()?;
+                        tx.send(Report::Keyboard([0; 8])).await.ok()?;
+                    }
+                    tokio::time::sleep(Duration::from_millis(45)).await;
+                }
+                let now = Instant::now();
+                tx.send(Report::Release).await.ok()?;
+                // The following pong confirms all reports and release were processed.
+                let (ack, checked) = tokio::sync::oneshot::channel();
+                tx.send(Report::Check(ack)).await.ok()?;
+                checked.await.ok()?;
+                drain.push(now.elapsed().as_micros());
+                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+            }
+            tx.send(Report::Stop).await.ok()
+        };
+        let (result, sent) = tokio::join!(session, send);
+        result.unwrap();
+        sent.expect("neutral input session closed early");
+    }
+    assert_eq!(warm.len(), channels * cycles);
+    assert_eq!(drain.len(), channels * cycles);
+    assert!(!rtt.is_empty());
+    println!(
+        "elapsed {:?}, neutral reports {}",
+        start.elapsed(),
+        warm.len() * bursts * 128
+    );
+    for (name, mut samples) in [
+        ("ready", cold),
+        ("attach", warm),
+        ("release+check", drain),
+        ("rtt", rtt),
+    ] {
+        samples.sort_unstable();
+        let n = samples.len();
+        println!(
+            "{name} us: n={n} median={} p95={} max={}",
+            samples[n / 2],
+            samples[(n * 95).div_ceil(100) - 1],
+            samples[n - 1]
+        );
+    }
 }
 
 #[tokio::test]

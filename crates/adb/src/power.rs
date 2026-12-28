@@ -52,7 +52,7 @@ pub async fn hold(
     if stop.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
         return Ok(());
     }
-    let mut child = command(adb, id).spawn()?;
+    let mut child = super::spawn(&mut command(adb, id))?;
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let unavailable = || io::Error::other("Root or Wi-Fi power control unavailable");

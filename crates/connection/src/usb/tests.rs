@@ -12,6 +12,86 @@ async fn expect_control(peer: &mut TcpStream, seq: u64, kind: u8) {
 }
 
 #[tokio::test]
+async fn failed_attach_revokes_ack_and_closes_queued_input() {
+    for partial in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let (tx, rx) = channel(4);
+        let task = tokio::spawn(pump(
+            Stream {
+                socket,
+                id: 7,
+                seq: 0,
+            },
+            rx,
+            |_| {},
+        ));
+        let (ack, attached) = tokio::sync::oneshot::channel();
+        tx.send(Report::Activate(true, ack)).await.unwrap();
+        tx.send(Report::Keyboard([1; 8])).await.unwrap();
+        tx.send(Report::Release).await.unwrap();
+        expect_control(&mut peer, 1, 9).await;
+        expect_control(&mut peer, 2, 1).await;
+        if partial {
+            peer.write_all(&heartbeat(Kind::Pong, 7, 2).unwrap()[..13])
+                .await
+                .unwrap();
+            peer.shutdown().await.unwrap();
+        } else {
+            // A reply left over from an older session is not an activation.
+            peer.write_all(&heartbeat(Kind::Pong, 8, 2).unwrap())
+                .await
+                .unwrap();
+        }
+        assert!(
+            timeout(Duration::from_secs(2), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+        assert!(attached.await.is_err());
+        assert!(tx.is_closed());
+        let mut extra = Vec::new();
+        peer.read_to_end(&mut extra).await.unwrap();
+        assert!(extra.is_empty(), "wake or input escaped a failed attach");
+    }
+}
+
+#[tokio::test]
+async fn silent_peer_cannot_keep_a_preflight_open() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let (tx, rx) = channel(2);
+    let task = tokio::spawn(pump(
+        Stream {
+            socket,
+            id: 7,
+            seq: 0,
+        },
+        rx,
+        |_| {},
+    ));
+    let (ack, checked) = tokio::sync::oneshot::channel();
+    tx.send(Report::Check(ack)).await.unwrap();
+    expect_control(&mut peer, 1, 1).await;
+    let err = timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(checked.await.is_err());
+    assert!(tx.is_closed());
+}
+
+#[tokio::test]
 async fn idle_checks_and_cancelled_activations_do_not_wake_or_replay_input() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let socket = TcpStream::connect(listener.local_addr().unwrap())
@@ -118,6 +198,8 @@ async fn fragmented_pong_never_blocks_input() {
         Report::Navigation([6]),
         Report::Navigation([7]),
         Report::Navigation([8]),
+        Report::Navigation([9]),
+        Report::Navigation([2]),
         Report::Release,
     ] {
         tx.try_send(report).unwrap();
@@ -131,7 +213,9 @@ async fn fragmented_pong_never_blocks_input() {
         (6, 6, &[6][..]),
         (7, 6, &[7][..]),
         (8, 6, &[8][..]),
-        (9, 8, &[][..]),
+        (9, 6, &[9][..]),
+        (10, 6, &[2][..]),
+        (11, 8, &[][..]),
     ] {
         expected.extend(header(kind, 7, seq + 3, data).unwrap());
         expected.extend(data);

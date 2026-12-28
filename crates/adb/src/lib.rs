@@ -1,3 +1,4 @@
+pub mod audio;
 mod list;
 #[cfg(windows)]
 pub mod service;
@@ -9,6 +10,8 @@ use rustinput_device::{Endpoint, Status, Transport};
 use std::{
     env, io,
     path::{Path, PathBuf},
+    process::Stdio,
+    sync::RwLock,
     time::Duration,
 };
 use tokio::{process::Command, time::timeout};
@@ -73,6 +76,18 @@ fn diagnostic(stderr: &str) -> &'static str {
     }
 }
 pub mod wireless;
+// After the bounded exit grace period even late tunnel cleanup commands must
+// not restart the server. The gate covers process creation, never command I/O.
+static EXITING: RwLock<bool> = RwLock::new(false);
+
+fn spawn(cmd: &mut Command) -> io::Result<tokio::process::Child> {
+    let exiting = EXITING.read().unwrap();
+    if *exiting {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    cmd.spawn()
+}
+
 fn command(exe: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(exe);
     cmd.kill_on_drop(true)
@@ -86,7 +101,14 @@ fn command(exe: &Path, args: &[&str]) -> Command {
     cmd
 }
 pub(crate) async fn run(exe: &Path, args: &[&str]) -> io::Result<String> {
-    let result = timeout(Duration::from_secs(6), command(exe, args).output())
+    let child = spawn(
+        command(exe, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| io::Error::new(e.kind(), "无法启动 adb.exe，请检查文件和执行权限"))?;
+    let result = timeout(Duration::from_secs(6), child.wait_with_output())
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADB 超时，请检查设备和服务状态"))?
         .map_err(|e| io::Error::new(e.kind(), "无法启动 adb.exe，请检查文件和执行权限"))?;

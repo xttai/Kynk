@@ -5,22 +5,23 @@ import {invoke} from '@tauri-apps/api/core'
 type Chord={mods:number,vk:number}
 const labels = {
   device:'切换控制权',back:'返回',home:'主页',recent:'多任务',quick_settings:'展开或收起控制中心',
-  volume_down:'降低音量',volume_up:'提高音量',brightness_down:'降低亮度',brightness_up:'提高亮度'
+  volume_down:'降低音量',volume_up:'提高音量',volume_mute:'切换静音',brightness_down:'降低亮度',brightness_up:'提高亮度'
 }
 type Action=keyof typeof labels
 const actions=Object.keys(labels) as Action[]
 const groups = [
   {title:'系统导航',icon:'\ue80f',actions:['back','home','recent'],
-    hint:'Win + D 返回安卓主页，Alt + Tab 切换安卓应用。'},
+    hint:'按鼠标中键或 Win + D 返回安卓主页，Alt + Tab 切换安卓应用。'},
   {title:'控制中心',icon:'\ue713',actions:['quick_settings'],
     hint:'按一次展开控制中心，再按一次收起。'},
-  {title:'音量',icon:'\ue767',actions:['volume_down','volume_up'],
-    hint:'长按可连续调节音量。'},
+  {title:'音量',icon:'\ue767',actions:['volume_down','volume_up','volume_mute'],
+    hint:'长按音量加减键可连续调节。静音键每按一次切换一次。'},
   {title:'亮度',icon:'\ue706',actions:['brightness_down','brightness_up'],
     hint:'长按可连续调节亮度。部分安卓设备使用亮度键后会关闭自动亮度。'}
 ] as const
-export type Bindings=Record<Action,Chord>
+export type Bindings=Record<Action,Chord>&{global_enabled:boolean}
 export type KeyState=[Bindings,boolean]
+export const disabledHint='从键鼠转发或托盘开始控制，仍可用此组合键返回电脑。'
 
 function same(a:Chord,b:Chord){return a.mods===b.mods&&a.vk===b.vk}
 
@@ -43,9 +44,10 @@ export function Shortcuts({state,onSaved,busy}:{state:KeyState,onSaved:(state:Ke
   const changed=(id:Action)=>!same(draft[id],state[0][id])
   const duplicate=actions.find(id=>actions.some(other=>other!==id&&same(draft[id],draft[other])))
   const conflicts=duplicate?actions.filter(id=>same(draft[id],draft[duplicate])):[]
+  const dirty=actions.some(changed)||draft.global_enabled!==state[0].global_enabled
   const status=duplicate
     ? [t('快捷键不能重复'),display(draft[duplicate]),conflicts.map(id=>t(labels[id])).join(' / ')].join(' · ')
-    : t(message||(actions.some(changed)?'有未保存的修改':''))
+    : t(message||(dirty?'有未保存的修改':''))
 
   function moveTab(e:KeyboardEvent<HTMLButtonElement>){
     const count=groups.length
@@ -96,9 +98,13 @@ export function Shortcuts({state,onSaved,busy}:{state:KeyState,onSaved:(state:Ke
   }
   return <div className="shortcuts">
     <div className="shortcut-heading">
-      <h3>{t('全局快捷键')}</h3><p>{t('按一次控制设备，再按一次返回电脑。')}</p>
+      <h3>{t('电脑端全局快捷键')}</h3>
+      <p id="switch-hint">{t(draft.global_enabled?'按一次控制设备，再按一次返回电脑。':disabledHint)}</p>
+      <input type="checkbox" role="switch" aria-label={t('启用电脑端全局快捷键')} aria-describedby="switch-hint"
+        checked={draft.global_enabled} disabled={disabled}
+        onChange={e=>{say('');set({...draft,global_enabled:e.target.checked})}}/>
     </div>
-    {!state[1]&&<p role="alert">{t("当前全局快捷键未注册，请更换组合并保存。")}</p>}
+    {draft.global_enabled&&state[0].global_enabled&&!state[1]&&<p role="alert">{t("当前全局快捷键未注册，请更换组合并保存。")}</p>}
     <section>{binding('device')}</section>
     <div className="shortcut-heading">
       <h3 id="android-shortcuts">{t('安卓快捷键')}</h3><p>{t('仅在控制安卓时生效。')}</p>

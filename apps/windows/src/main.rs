@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod adb_service;
+mod audio;
 mod control;
 mod copy_text;
 mod popup;
@@ -155,6 +156,45 @@ fn caption(window: tauri::WebviewWindow, dark: bool, motion: bool) -> Result<(),
 fn adb_status(state: tauri::State<Monitor>) -> Snapshot {
     state.snapshot()
 }
+
+#[derive(serde::Serialize)]
+struct RuntimeStatus {
+    adb: Snapshot,
+    control: control::ControlStatus,
+    audio: audio::Phase,
+    audio_to_android: bool,
+    audio_mute_warning: bool,
+    copy: u8,
+    restore: (String, String, String),
+    input: (rustinput_core::InputOptions, bool),
+}
+
+// One WebView round trip and one device snapshot per refresh. Read the
+// one-shot control notice only after all fallible state reads succeed.
+#[tauri::command]
+fn runtime_status(app: tauri::AppHandle) -> Result<RuntimeStatus, String> {
+    let adb = app.state::<Monitor>().snapshot();
+    let link = app.state::<link::Link>();
+    let prepared = adb
+        .selected
+        .as_deref()
+        .is_some_and(|key| link.sender(key).is_some());
+    let prefs = app.state::<Preferences>();
+    let options = prefs.input_options(None).map_err(|err| err.to_string())?;
+    let audio_state = app.state::<audio::AudioState>();
+    let (audio, audio_to_android) = audio_state.snapshot();
+    Ok(RuntimeStatus {
+        adb,
+        control: control::control_status(app.state(), link),
+        audio,
+        audio_to_android,
+        audio_mute_warning: audio_state.mute_warning(),
+        copy: app.state::<copy_text::CopyState>().status(),
+        restore: restore::restore_status(app.state(), prefs),
+        input: (options, prepared),
+    })
+}
+
 #[tauri::command]
 fn adb_refresh(state: tauri::State<Monitor>) {
     state.refresh()
@@ -168,7 +208,11 @@ async fn adb_select(
     if state.suspended() {
         return Err("请先启动 ADB".into());
     }
+    let changed = state.snapshot().selected != key;
     state.select(key.clone())?;
+    if changed {
+        app.state::<audio::AudioState>().stop();
+    }
     let restore = app.state::<restore::Restore>();
     if let Some(d) = state
         .snapshot()
@@ -260,6 +304,7 @@ fn main() {
             #[cfg(not(debug_assertions))]
             let root = app.path().app_config_dir()?;
             app.manage(copy_text::CopyState::default());
+            app.manage(audio::AudioState::default());
             app.manage(updates::Updates::default());
             app.manage(Preferences::open(root.join("settings.json"))?);
             rustinput_input::set_english(
@@ -310,15 +355,16 @@ fn main() {
             close_to_tray,
             windows_accent,
             copy_text::copy_text,
+            audio::set_audio,
+            audio::set_audio_mute,
             caption,
             protocol_version,
             reconnect,
-            restore::restore_status,
+            runtime_status,
             adb_status,
             adb_service::set_adb,
             adb_refresh,
             control::start_control,
-            control::control_status,
             hotkeys::shortcuts,
             hotkeys::default_shortcuts,
             wireless::wireless_services,

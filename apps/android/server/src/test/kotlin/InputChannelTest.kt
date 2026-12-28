@@ -59,4 +59,40 @@ class InputChannelTest {
         assertThrows(IllegalStateException::class.java) { run(frames(9, 9)) }
         assertEquals(listOf(9, 8, 9, 8), events)
     }
+
+    @Test fun badPayloadNeverReachesHidAndPreviousSessionCloses() {
+        val input = frames(9, 3, 4, 5)
+        val lastKey = 32 + 32 + 7 + 32 + 7
+        input[lastKey] = input[lastKey].inc()
+        assertThrows(IllegalArgumentException::class.java) { run(input) }
+        assertEquals(listOf(9, 3, 8), events)
+    }
+
+    @Test fun repeatedReportsRepopulateTheWholeBuffer() {
+        val stream = ByteArrayOutputStream()
+        val data = ByteArray(8)
+        stream.write(Heartbeat.header(9, 7, 1, byteArrayOf()))
+        repeat(4096) { i ->
+            data.fill(i.toByte())
+            stream.write(Heartbeat.header(4, 7, i + 2L, data))
+            stream.write(data)
+        }
+        stream.write(Heartbeat.header(5, 7, 4098, byteArrayOf()))
+        var count = 0
+        var previous: ByteArray? = null
+        serveInput(DataInputStream(stream.toByteArray().inputStream().buffered(47)), replies, 7, AtomicLong()) {
+            object : InputDevices {
+                override fun report(kind: Int, data: ByteArray) {
+                    if (previous != null) assertSame(previous, data)
+                    assertEquals(4, kind)
+                    assertTrue(data.all { it == count.toByte() })
+                    previous = data
+                    count++
+                }
+                override fun close() { events.add(8) }
+            }
+        }
+        assertEquals(4096, count)
+        assertEquals(listOf(8), events)
+    }
 }

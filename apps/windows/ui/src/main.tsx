@@ -1,46 +1,57 @@
 import {English,useText} from './i18n'
 import {Appearance,useAppearance} from './Appearance'
-import {Shortcuts,display,type KeyState} from './Shortcuts'
+import {Shortcuts,disabledHint,display,type KeyState} from './Shortcuts'
 import {Wireless} from './Wireless'
 import {Updates,useUpdates} from './Updates'
 import {useEffect, useLayoutEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {invoke} from '@tauri-apps/api/core'
-import {links,states,modes,type Device,type Snapshot} from './Devices'
-import {version as appVersion} from '../package.json'
+import {invoke} from './platform'
+import {links,states,type Device,type Snapshot} from './Devices'
+import {Sidebar,Mark,Icon,nav,type Page,keyOf,label,eligible} from './Shell'
 import './theme.css'
+import './shortcuts.css'
 import './motion.css'
+import './modules.css'
+import {ModuleArt} from './ModuleArt'
 import type {CSSProperties} from 'react'
 
 const groups=['常规','控制','快捷键','外观']
 
-const nav=['控制台','设备管理','无线连接','设置','关于']
-const keyOf=(d:Device)=>(d.transport_id??0)+':'+d.serial
-const label=(d:Device)=>[d.manufacturer,d.model].filter(Boolean).join(' ')||d.serial
-const eligible=(d:Device)=>(d.transport==='Usb'||d.transport==='Wireless') && d.status==='Online' && d.transport_id!==null
-const glyph={wifi:'\ue701',home:'\ue80f',phone:'\ue8ea',settings:'\ue713',refresh:'\ue72c',mouse:'\ue962',key:'\ue765',pc:'\ue7f4',arrow:'\ue76c',check:'\ue73e',play:'\ue768',usb:'\ue88e',help:'\ue946'}
-function Icon({name}:{name:keyof typeof glyph}){return <i aria-hidden="true">{glyph[name]}</i>}
-
-function Diagram({connected,active=false}:{connected:boolean,active?:boolean}){
-  return <svg data-active={active} className="diagram" aria-hidden="true" viewBox="0 0 244 125" fill="none">
-    <defs><clipPath id="screen"><rect x="10" y="18" width="123" height="76" rx="4"/></clipPath>
-    <clipPath id="phone"><rect x="174" y="37" width="61" height="81" rx="6"/></clipPath></defs>
-    <path d="M72 98v13m-24 1h48" stroke="currentColor" strokeWidth="5" strokeLinecap="round"/>
-    <rect x="6" y="14" width="131" height="84" rx="7" fill="currentColor"/>
-    <g clipPath="url(#screen)"><path fill="#273443" d="M8 15h128v82H8z"/>
-      {Array.from({length:18},(_,n)=><path key={n} d={`M0 ${58+n*3} Q 40 ${-10+n*5} 76 ${44+n*3} T150 ${39+n*2}`} stroke="#94bded" opacity={.26+n*.029} strokeWidth="1.5"/>)}
-    </g>
-    <path className="bridge" d="M141 62h26m-6-6 6 6-6 6" stroke={connected?'var(--accent)':'currentColor'} strokeWidth="2" strokeLinecap="round"/>
-    <rect x="171" y="34" width="67" height="87" rx="9" fill="currentColor"/>
-    <g clipPath="url(#phone)"><path fill="color-mix(in srgb,var(--accent),black 70%)" d="M174 37h61v81h-61z"/>
-      {Array.from({length:19},(_,n)=><path key={n} d={`M165 ${60+n*3} Q 188 ${124+n*2} 208 ${64+n*3} T245 ${60+n*3}`} stroke="var(--accent)" opacity={.33+n*.033} strokeWidth="2"/>)}
-    </g>
-    <path className="cursor" fill="#fff" stroke="#333" d="M87 47v26l7-6 6 11 5-3-6-11h10z"/>
-  </svg>
-}
-
 type InputOptions={developer:boolean,quick:boolean,wake:boolean,root_wifi:boolean,idle_return:boolean,idle_seconds:number}
 type InputState=[InputOptions,boolean]
+const audioHints={
+  off:'无需启动键鼠控制。切回电脑后仍可继续播放。',
+  starting:'正在连接安卓音频…',
+  playing:'正在电脑上播放。切回电脑或收进托盘后仍会继续。',
+  stopping:'正在停止…',
+  no_output:'无法打开电脑的默认播放设备，请检查声音设置后重试。',
+  unavailable:'无法获取安卓声音，请解锁设备并检查连接后重试。',
+  receiver_unavailable:'无法自动连接。请确认安卓端已安装新版 Kynk 并允许后台运行，或在安卓端「音频」页点「手动开启接收」后重试。',
+  interrupted:'音频转发已中断，请检查设备连接和电脑音频输出后重试。'
+}
+const sendHints={
+  ...audioHints,
+  off:'安卓设备安装新版 Kynk 后，只需打开上方开关，安卓端会自动接收。',
+  starting:'正在启动安卓接收端…',
+  playing:'正在安卓端播放电脑声音。可在任一端停止。',
+  interrupted:'转发已中断。请检查连接和默认播放设备，再打开上方开关。'
+}
+type AudioPhase=keyof typeof audioHints
+type RuntimeStatus={
+  adb:Snapshot
+  audio:AudioPhase
+  audio_to_android:boolean
+  audio_mute_warning:boolean
+  control:[boolean,string|null,[string,number]|null,string|null,string|null]
+  copy:number
+  restore:[string,string,string]
+  input:InputState
+}
+
+// IPC creates fresh objects even when an idle dashboard hasn't changed.
+function reuse<T>(next:T){
+  return (previous:T)=>JSON.stringify(previous)===JSON.stringify(next)?previous:next
+}
 const idleTimes=[10,30,60,120,180,300,600,900,1800,3600,7200]
 
 function IdleTime({seconds,disabled,save}:{seconds:number,disabled:boolean,save:(seconds:number)=>void}){
@@ -81,7 +92,8 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const t=useText()
   const theme=useAppearance()
   const updates=useUpdates()
-  const [page,setPage]=useState(0)
+  const [page,setPage]=useState<Page>('input')
+  const [selectingAudioSource,setSelectingAudioSource]=useState(false)
   const [group,setGroup]=useState('常规')
   const [[options,prepared],setInput]=useState<InputState>([{quick:false,wake:true,developer:false,root_wifi:false,idle_return:true,idle_seconds:300},false])
   const {quick,wake,developer,root_wifi,idle_return,idle_seconds}=options
@@ -94,6 +106,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const [data,setData]=useState<Snapshot>()
   const [error,setError]=useState('')
   const [bindings,setBindings]=useState<KeyState>()
+  const switchOff=bindings?.[0].global_enabled===false
   const [wifiState,setWifiState]=useState<string|null>(null)
   const [lastRequest,setLastRequest]=useState<string|null>(null)
   const [rtt,setRtt]=useState<[string,number]|null>(null)
@@ -118,7 +131,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const [startup,setStartup]=useState<boolean>()
   const [savingStartup,setSavingStartup]=useState(false)
   useEffect(()=>{
-    if(page!==3)return
+    if(page!=='settings')return
     let active=true
     void invoke<boolean>('autostart',{change:null})
       .then(value=>{if(active)setStartup(value)})
@@ -126,6 +139,14 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
     return ()=>{active=false}
   },[page])
   const [copy,setCopy]=useState(0)
+  const [switching,setSwitching]=useState(false)
+  const [audio,setAudio]=useState<AudioPhase>('off')
+  const [toAndroid,setToAndroid]=useState(false)
+  const [activeDirection,setActiveDirection]=useState(false)
+  const [autoMute,setAutoMute]=useState(()=>localStorage.getItem('audio.autoMute')!=='off')
+  const [savingMute,setSavingMute]=useState(false)
+  const [muteWarning,setMuteWarning]=useState(false)
+  const [changingAudio,setChangingAudio]=useState(false)
   const [changing,setChanging]=useState(false)
   const [version,setVersion]=useState<number>()
   const devices=data?.devices??[]
@@ -133,6 +154,26 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const available=devices.filter(eligible)
   const target=current??(available.length===1?available[0]:undefined)
   const canStart=target && eligible(target)
+  const audioOn=audio==='starting'||audio==='playing'
+  const audioBusy=audioOn||audio==='stopping'||changingAudio
+  const unsupported=target?.sdk!=null&&target.sdk<30
+  const audioHint=!audioBusy&&!canStart?'请先选择已授权的设备':
+    !audioBusy&&unsupported?'音频转发需要 Android 11 或更高版本。':(toAndroid?sendHints:audioHints)[activeDirection===toAndroid?audio:'off']
+  const audioSwitch=<label className="audio-switch">
+    <input type="checkbox" role="switch" aria-label={t('音频转发')} checked={audioOn}
+      disabled={changingAudio||savingMute||audio==='stopping'||(!audioOn&&(!canStart||unsupported||switching))}
+      onChange={e=>{
+        const change=e.target.checked
+        setChangingAudio(true)
+        setActiveDirection(toAndroid)
+        setMuteWarning(false)
+        void action(async()=>setAudio(await invoke<AudioPhase>('set_audio',{
+          change,key:change&&target?keyOf(target):null,toAndroid,...(change&&toAndroid?{autoMute}:{})
+        })))
+          .finally(()=>setChangingAudio(false))
+      }}/>
+    {t(toAndroid?'在安卓上播放电脑声音':'在电脑上播放安卓声音')}
+  </label>
   const copySwitch=<label className="row"><Icon name="pc"/><div>{t("双向复制粘贴")} <small>{[t('开启后仅同步新复制的纯文本，可能包含密码或验证码。'),t('正在连接…'),t('正在同步新复制的文字，切回电脑或收进托盘后仍有效。'),t('正在停止…')][copy]}</small>
     <small>{target?label(target)+' · '+t(links[target.transport]):t('请先选择已授权的设备')}{target?.transport==='Wireless'?t('，仅在可信网络开启。'):''}</small>
     </div>
@@ -160,24 +201,35 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       setTray(await invoke<boolean>('close_to_tray',{change:null}))
     })
     let live=true
-    let timer:number
+    let timer:number|undefined
+    let pending=false
     async function update(){
-      await actionStatus()
-      if(live)timer=window.setTimeout(update,800)
-    }
-    async function actionStatus(){
+      window.clearTimeout(timer)
+      if(!live||document.hidden||pending)return
+      pending=true
       try{
-        const [s,[running,notice,latency,power,source]]=await Promise.all([invoke<Snapshot>('adb_status'),invoke<[boolean,string|null,[string,number]|null,string|null,string|null]>('control_status')])
-        const [sync,restore,input]=await Promise.all([invoke<number>('copy_text',{change:null,key:null}),invoke<[string,string,string]>('restore_status'),invoke<InputState>('input_options',{change:null})])
-        if(live){setInput(input);setRestore(restore);setCopy(sync);setData(s);setBusy(running);setRtt(latency);setWifiState(power);setLastRequest(source);if(notice)setError(notice)}
+        const {adb,control:[running,notice,latency,power,source],audio,audio_to_android,audio_mute_warning,copy,restore,input}=await invoke<RuntimeStatus>('runtime_status')
+        if(live){
+          setInput(reuse(input));setRestore(reuse(restore));setCopy(copy)
+          setAudio(audio)
+          setActiveDirection(!!audio_to_android)
+          setMuteWarning(!!audio_mute_warning)
+          if(audio==='playing'||audio==='starting'||audio==='stopping')setToAndroid(!!audio_to_android)
+          setData(reuse<Snapshot|undefined>(adb));setBusy(running);setRtt(reuse(latency))
+          setWifiState(power);setLastRequest(source);if(notice)setError(notice)
+        }
       }
       catch(e){if(live)setError(String(e))}
+      finally{
+        pending=false
+        if(live&&!document.hidden)timer=window.setTimeout(update,800)
+      }
     }
+    document.addEventListener('visibilitychange',update)
     void update()
-    return ()=>{live=false;window.clearTimeout(timer)}
+    return ()=>{live=false;window.clearTimeout(timer);document.removeEventListener('visibilitychange',update)}
   },[])
   const paused=data?.mode==='paused'
-  const [switching,setSwitching]=useState(false)
   const [adbMessage,showAdbMessage]=useState('')
   async function changeAdb(){
     if(switching)return
@@ -195,58 +247,74 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
     renew(id=>id+1)
     void action(()=>invoke('adb_refresh'))
   }
+  const stop=()=>void action(()=>invoke('stop_control'))
   return <main>
-    <aside>
-      <div className="brand">Kynk</div>
-      <nav style={{'--index':page} as CSSProperties}>{nav.map((n,index)=><button key={n} aria-current={page===index} onClick={()=>{setError('');setPage(index)}}>
-        <Icon name={index===0?'home':index===1?'phone':index===2?'wifi':index===3?'settings':'help'}/>{t(n)}</button>)}</nav>
-      <div className="foot"><span className={'dot '+(data?.mode==='tracking'?'ok':'')}/>ADB · {t(modes[data?.mode??''])}<small>Kynk {appVersion}</small></div>
-    </aside>
+    <Sidebar page={page} select={index=>{setError('');setSelectingAudioSource(false);setPage(index)}} data={data} playing={audio==='playing'} controlling={busy}/>
     <article><div key={page} className="page">
-      <header><h1>{t(nav[page])}</h1>{page<3&&<button disabled={busy||switching||(paused&&page!==2)} onClick={page===2?()=>setPage(1):refresh} title={page===2?t("查看设备"):t("重新检测 ADB")}>{page===2?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
+      <header><h1>{t(nav[page][0])}</h1>{(page==='devices'||page==='wireless')&&<button disabled={busy||switching||(paused&&page!=='wireless')} onClick={page==='wireless'?()=>setPage('devices'):refresh} title={page==='wireless'?t("查看设备"):t("重新检测 ADB")}>{page==='wireless'?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
       {(error||data?.error)&&<div role="alert">{t(error||data?.error)}</div>}
-      {page===0&&<>
-        <section className="hero">
-          <div><span className="status"><span className={'dot '+(canStart?'ok':'')}/>{busy?t('正在切换或控制设备'):canStart?t(links[target.transport])+t(' 已连接')+t(' · 键鼠在电脑'):t('等待选择设备')}</span>
-          <h2>{target?label(target):available.length>1?t('请选择设备'):t('连接 Android 设备')}</h2>
-          <p>{target?`Android ${target.release??'—'}　·　API ${target.sdk??'—'}　·　${t(links[target.transport])}`:t('使用 USB 数据线或通过无线调试连接设备。')}</p>
-          {busy?<button key="stop" className="primary" onClick={()=>void action(()=>invoke('stop_control'))}>{t("停止控制")}</button>:
-          canStart?<button key="start" className="primary"
-            onKeyDown={e=>{if(e.repeat&&e.key==='Enter')e.preventDefault()}}
-            onClick={e=>{e.currentTarget.blur();void start()}}><Icon name="play"/>{t("开始控制")}</button>:
-          <button className="primary" onClick={()=>setPage(1)}>{t("查看设备")}</button>}
-          </div><Diagram connected={!!canStart} active={busy}/>
-        </section>
-        <div className="telemetry" aria-label={t("连接诊断")}>
-          <div>{t("设备通道")}<strong>{canStart?t(links[target.transport]):t('离线')}</strong></div>
-          <div>{t("输入通道")}<strong>{busy?t('切换或控制中'):quick&&prepared?t('快速切换就绪'):t('按需建立')}</strong></div>
-          <div title={t("输入通道建立后显示最近一次心跳往返时间")}>{t("实时延迟")} · RTT<strong>{rtt&&canStart&&target&&rtt[0]===keyOf(target)?rtt[1].toFixed(1)+" ms":"—"}</strong></div>
-          <div>{t("协议")}<strong>UHID · v{version??'—'}</strong></div>
-        </div><h3>{t("控制与同步")}</h3>
+      {page==='audio'&&<div className="tabs manual audio-direction" role="group" aria-label={t('转发方向')}
+          style={{'--index':Number(toAndroid)} as CSSProperties}>
+        {[false,true].map(reverse=><button key={String(reverse)} disabled={audioBusy&&reverse!==toAndroid}
+          aria-pressed={reverse===toAndroid} onClick={()=>{setError('');setToAndroid(reverse)}}>
+          {t(reverse?'电脑 → 安卓':'安卓 → 电脑')}
+        </button>)}
+      </div>}
+      {(page==='input'||page==='audio')&&
+        <section className="hero module">
+          <div>
+            <span className="status">
+              <span className={'dot '+(canStart?'ok':'')}/>
+              {page==='input'&&busy?t('正在切换或控制设备'):canStart?t(links[target.transport])+t(' 已连接')+(page==='input'?t(' · 键鼠在电脑'):''):t('等待选择设备')}
+            </span>
+            <h2>{target?label(target):available.length>1?t('请选择设备'):t('连接 Android 设备')}</h2>
+            <p>{canStart?`Android ${target.release??'—'}　·　API ${target.sdk??'—'}`:t('使用 USB 数据线或通过无线调试连接设备。')}</p>
+            <div className="module-actions">
+              {page==='audio'?audioSwitch:busy?<button key="stop" className="primary" onClick={stop}>{t("停止控制")}</button>:
+              canStart?<button key="start" className="primary"
+                onKeyDown={e=>{if(e.repeat&&e.key==='Enter')e.preventDefault()}}
+                onClick={e=>{e.currentTarget.blur();void start()}}><Icon name="play"/>{t("开始控制")}</button>:null}
+              <button className={canStart?'change-device':'primary'} onClick={()=>{setSelectingAudioSource(page==='audio');setPage('devices')}}>
+                {t(canStart?'切换设备':'查看设备')}{canStart&&<Icon name="arrow"/>}
+              </button>
+            </div>
+          </div>
+          <ModuleArt audio={page==='audio'} toAndroid={toAndroid}/>
+        </section>}
+      {page==='input'&&<>
+        <h3>{t("控制与同步")}</h3>
         <section>
+          <div className="row"><Icon name="key"/><div>{t(switchOff?'仅返回电脑':'切换控制权')}<small>{switchOff?t(disabledHint):bindings?.[1]?t('按一次控制设备，再按一次返回电脑。'):t('请在设置中配置全局快捷键')}</small></div><kbd>{bindings?display(bindings[0].device):'—'}</kbd></div>
+          {copySwitch}
+        </section>
+        <details className="diagnostics">
+          <summary>{t("连接诊断")}</summary>
+          <div className="telemetry" aria-label={t("连接诊断")}>
+            <div>{t("设备通道")}<strong>{canStart?t(links[target.transport]):t('离线')}</strong></div>
+            <div>{t("输入通道")}<strong>{busy?t('切换或控制中'):quick&&prepared?t('快速切换就绪'):t('按需建立')}</strong></div>
+            <div title={t("输入通道建立后显示最近一次心跳往返时间")}>{t("实时延迟")} · RTT<strong>{rtt&&canStart&&target&&rtt[0]===keyOf(target)?rtt[1].toFixed(1)+" ms":"—"}</strong></div>
+            <div>{t("协议")}<strong>UHID · v{version??'—'}</strong></div>
+          </div>
           <div className="row"><Icon name="mouse"/><div>{t("鼠标与键盘")}
-            <small>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</small>
+            <small>{t("仅在你启动后传送输入。首次使用时，Android 可能提示设置实体键盘布局。")}</small>
             {lastRequest&&<small>{t('上次控制请求')} · {t(lastRequest)}</small>}
           </div><span className="tag">{canStart?t(links[target.transport])+' · ':''}UHID</span></div>
           {developer&&root_wifi&&target?.transport==='Wireless'&&<div className="row"><Icon name="settings"/><div>{t("无线低延迟模式（Root）")}</div><span className="tag">{t(wifiState??"切入时检查")}</span></div>}
-          <div className="row"><Icon name="key"/><div>{t("切换控制权")}<small>{bindings?.[1]?t('按一次控制设备，再按一次返回电脑。'):t('请在设置中配置全局快捷键')}</small></div><kbd>{bindings?display(bindings[0].device):'—'}</kbd></div>
-          {copySwitch}
-          <button className="row" onClick={()=>setPage(1)}><Icon name="phone"/><div>{t("已发现的设备")}<small>{t("查看授权状态或切换控制目标")}</small></div><span>{devices.length}</span><Icon name="arrow"/></button>
-        </section>
-        <p className="note"><Icon name="help"/>{t("仅在你启动后传送输入。首次使用时，Android 可能提示设置实体键盘布局。")}</p>
+        </details>
+        <p className="note"><Icon name="help"/>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</p>
       </>}
-      {page===1&&<>
-        <section className="adb-service"><div className="row"><Icon name="usb"/><div>{t("ADB 服务")} <small>{busy||copy?t('先停止控制和双向复制粘贴。'):paused?t('检测与自动重连已暂停，重启软件后恢复。'):t('停止会断开使用内置 ADB 的调试会话，并暂停自动重连。')}</small>
+      {page==='devices'&&<>
+        <section className="adb-service"><div className="row"><Icon name="usb"/><div>{t("ADB 服务")} <small>{busy||copy||audioBusy?t('请先停止控制、音频转发和双向复制粘贴'):paused?t('检测与自动重连已暂停，重启软件后恢复。'):t('停止会断开使用内置 ADB 的调试会话，并暂停自动重连。')}</small>
           {adbMessage&&<small role="status">{t(adbMessage)}</small>}
-          </div><button onClick={()=>void changeAdb()} disabled={switching||busy||!!copy}>{switching?t('处理中…'):paused?t('启动 ADB'):t('停止 ADB')}</button></div></section>
-        {!paused&&<p>{t("选择一台已授权的设备，再回到控制台开始控制。")}</p>}
+          </div><button onClick={()=>void changeAdb()} disabled={switching||busy||!!copy||audioBusy}>{switching?t('处理中…'):paused?t('启动 ADB'):t('停止 ADB')}</button></div></section>
+        {!paused&&<p>{t(selectingAudioSource?(toAndroid?'选择已授权的设备播放电脑声音。':'选择已授权的设备作为声音来源。'):"选择一台已授权的设备，再回到键鼠转发开始控制。")}</p>}
         {devices.map(d=>{
           const chosen=keyOf(d)===data?.selected
           return <section className="device" key={keyOf(d)}>
             <div className="row"><Icon name="phone"/><div><b>{label(d)}</b>
             <small>{t(links[d.transport])}　·　{typeof d.status==='string'?t(states[d.status]):d.status.Other}</small></div>
             <button disabled={!eligible(d)||busy} aria-pressed={chosen} onClick={()=>void action(async()=>{
-              await invoke('adb_select',{key:keyOf(d)});setPage(0)
+              await invoke('adb_select',{key:keyOf(d)});setPage(selectingAudioSource?'audio':'input');setSelectingAudioSource(false)
             })}>{chosen?t('已选择'):t('选择设备')}</button></div>
             <div className="detail">Android {d.release??'—'}　·　API {d.sdk??'—'}　·　{d.serial}　·　ID {d.transport_id??'—'}</div>
             {d.transport==='Wireless'&&<div className="row"><div>{t("无线连接")}<small>{t("手动断开上次设备将暂停本次重连，也会影响其他 ADB 工具。")}</small></div>
@@ -258,23 +326,53 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         {!!data?.driver_issues.length&&<details><summary>{t("USB 驱动诊断")}</summary>{data.driver_issues.map(v=><p key={v}>{t(v)}</p>)}</details>}
         <p>ADB　{data?.version??'—'}</p><p>{t(data?.last_change)}　 {t("　 本次累计断开")} {data?.disconnected??0}</p>
       </>}
-      {page===2&&<>
-        {paused?<button onClick={()=>setPage(1)}>{t("前往设备管理启动 ADB")}</button>:<Wireless busy={busy} devices={()=>setPage(1)}/>}
+      {page==='wireless'&&<>
+        {paused?<button onClick={()=>setPage('devices')}>{t("前往设备管理启动 ADB")}</button>:<Wireless busy={busy} devices={()=>setPage('devices')}/>}
         <details className="guide">
           <summary>{t("首次连接 Android · 手机端设置指南")}</summary>
           <ol>
             <li><b>{t("打开开发者选项")}</b><small>{t("进入「设置 → 关于手机」，连续点按「版本号」7 次。小米设备通常点按「OS 版本」。按手机提示完成验证。")}</small></li>
             <li><b>{t("选择连接方式")}</b><small>{t("在设置中搜索「开发者选项」。USB 连接请打开「USB 调试」，用数据线连接并解锁手机，核对电脑后允许调试。USB 无需无线配对。")}</small></li>
             <li><b>{t("无线配对 · Android 11 及以上")}</b><small>{t("电脑与手机接入同一可信网络。打开「无线调试」，点「使用配对码配对设备」。保持弹窗打开，在下方填写弹窗中的 IP、配对端口和六位码。")}</small></li>
-            <li><b>{t("连接并选择设备")}</b><small>{t("配对成功后回到无线调试首页，用「IP 地址和端口」连接。这里的端口通常与配对端口不同。进入「设备管理」选择设备，再回控制台。")}</small></li>
+            <li><b>{t("连接并选择设备")}</b><small>{t("配对成功后回到无线调试首页，用「IP 地址和端口」连接。这里的端口通常与配对端口不同。进入「设备管理」选择设备，再回键鼠转发。")}</small></li>
           </ol>
           <p>{t("用完可关闭调试，或在手机的已配对设备中取消授权。")}</p>
         </details>
         <h3>{t("连接偏好")}</h3>{restorePanel}
       </>}
-      {page===4&&<>
-        <section className="hero"><div><h2>Kynk</h2><p>Cross-platform keyboard &amp; mouse sharing</p><p>{t("Keyboard + Link · Windows 与 Android 键鼠共享")}</p></div><Diagram connected={true}/></section>
-        <Updates state={updates} blocked={busy||copy!==0||switching}/>
+      {page==='audio'&&<>
+        <h3>{t('播放设备')}</h3>
+        <section>
+          <div className="row"><Icon name="phone"/><div>{t(toAndroid?'安卓接收端':'声音来源')}
+            <small role="status">{t(audioHint)}{!toAndroid&&target?.sdk===30&&!audioBusy&&t(' · Android 11 请先解锁')}</small>
+          </div></div>
+          {toAndroid&&<label className="row"><Icon name="pc"/><div>{t('自动静音电脑')}
+            <small>{t('安卓开始接收后静音 Windows。停止、断线或关闭此开关时，恢复原来的静音状态。')}</small>
+            {muteWarning&&<small role="alert">{t('无法调整电脑静音状态，请检查 Windows 声音设置。')}</small>}
+          </div>
+            <input type="checkbox" role="switch" aria-label={t('自动静音电脑')} checked={autoMute}
+              disabled={savingMute||changingAudio||audio==='stopping'} onChange={e=>{
+                const enabled=e.target.checked
+                setSavingMute(true)
+                void action(async()=>{
+                  if(audioOn)await invoke('set_audio_mute',{enabled})
+                  setAutoMute(enabled)
+                  localStorage.setItem('audio.autoMute',enabled?'on':'off')
+                }).finally(()=>setSavingMute(false))
+              }}/>
+          </label>}
+          {toAndroid&&<div className="row"><Icon name="settings"/><div>{t('允许安卓端在后台运行')}
+            <small>{t('在安卓端「音频 → 打开 Kynk 应用信息」中，将电池或省电策略设为「无限制」。按主页键切到后台，勿从最近任务中划掉 Kynk。')}</small>
+          </div></div>}
+          {!toAndroid&&<div className="row"><Icon name="pc"/><div>{t('Windows 默认播放设备')}
+            <small>{t('48 kHz · 16 位 · 双声道 PCM')}</small>
+          </div></div>}
+        </section>
+        <p className="note"><Icon name="help"/>{t(toAndroid?'仅转发 Windows 默认播放设备的声音，不使用麦克风。切换设备或断开连接后会停止转发。':'仅转发设备播放的声音，不使用麦克风。切换设备或断开连接后会停止转发。')}</p>
+      </>}
+      {page==='about'&&<>
+        <section className="hero"><div><h2>Kynk</h2><p>Keyboard, mouse &amp; audio</p><p>{t("Windows 与 Android 键鼠、音频转发")}</p></div><Mark/></section>
+        <Updates state={updates} blocked={busy||copy!==0||audioBusy||switching}/>
         <h3>{t("应用信息")}</h3><section>
           <div className="row"><div>{t("作者")}</div><strong>xuan_</strong></div>
           <button className="row" title={t("在默认浏览器中打开")} onClick={()=>void action(()=>invoke('open_project'))}>
@@ -286,7 +384,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
           <div className="row"><div>{t("通信协议")}</div>v{version??'—'}</div>
         </section>
       </>}
-      {page===3&&<>
+      {page==='settings'&&<>
         <div className="tabs" style={{'--index':groups.indexOf(group)} as CSSProperties} role="group" aria-label={t("设置分类")}>
           {groups.map(name=><button key={name} aria-pressed={group===name} onClick={()=>{setGroup(name);document.querySelector("article")?.scrollTo(0,0)}}>{t(name)}</button>)}
         </div>
@@ -312,7 +410,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
                 void action(async()=>setStartup(await invoke<boolean>('autostart',{change}))).finally(()=>setSavingStartup(false))
               }}/>
           </label>
-          <label className="row"><Icon name="pc"/><div>{t("关闭窗口时保留在托盘")}<small>{tray?t('点击 × 隐藏到通知区域。左键图标恢复窗口，右键可退出软件。'):t('点击 × 将退出软件。')}</small></div>
+          <label className="row"><Icon name="pc"/><div>{t("关闭窗口时保留在托盘")}<small>{tray?t('点击 × 隐藏到通知区域，右键托盘图标退出。退出时会停止内置 ADB。'):t('点击 × 将退出软件并停止内置 ADB。')}</small></div>
             <input type="checkbox" role="switch" checked={tray??true} disabled={tray===undefined}
               onChange={e=>{const change=e.target.checked;void action(async()=>setTray(await invoke<boolean>('close_to_tray',{change})))}}/></label>
         </section>
@@ -344,8 +442,8 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
             <label className="row"><Icon name="mouse"/><div>{t("快速切换")} <span className="experimental">{t("实验性")}</span><small>{t("提前建立通信通道，可能增加耗电。开始控制时才接入键鼠，返回电脑时断开键鼠。")}</small></div>
               <input type="checkbox" role="switch" checked={quick} disabled={savingInput||busy} onChange={e=>updateInput({quick:e.target.checked})}/></label>
           </section></>}
-          <h3>{t("复制与粘贴")}</h3><section>{copySwitch}</section>
-          <p className="note"><Icon name="help"/>{t("按")}  {bindings?display(bindings[0].device):t('切换快捷键')} {t(" 返回电脑。失去焦点会立即停止输入，复制粘贴独立开关。")}</p>
+          <h3>{t("剪贴板")}</h3><section>{copySwitch}</section>
+          <p className="note"><Icon name="help"/>{t("按")}  {bindings?display(bindings[0].device):t('切换快捷键')} {t(" 返回电脑。失去焦点会立即停止输入，音频转发和复制粘贴保持原状态。")}</p>
         </>}
         <div hidden={group!=='快捷键'}>{bindings&&<Shortcuts state={bindings} onSaved={setBindings} busy={busy}/>}</div>
         {group==='外观'&&<Appearance {...theme}/>}

@@ -9,7 +9,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    defaultConfig { minSdk = 30; targetSdk = 34; versionCode = 13; versionName = "0.3.7" }
+    defaultConfig { minSdk = 30; targetSdk = 34; versionCode = 15; versionName = "0.4.0" }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
 }
 dependencies {
     implementation(project(":wire"))

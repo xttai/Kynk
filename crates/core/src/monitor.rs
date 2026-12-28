@@ -35,6 +35,10 @@ impl Monitor {
     pub fn snapshot(&self) -> Snapshot {
         self.state.lock().unwrap().clone()
     }
+    // Control, clipboard and link checks only need the current key.
+    pub fn is_selected(&self, key: &str) -> bool {
+        self.state.lock().unwrap().selected.as_deref() == Some(key)
+    }
     pub fn refresh(&self) {
         self.refresh.notify_one();
     }
@@ -217,4 +221,20 @@ fn stale_selection_is_rejected() {
     let m = Monitor::default();
     assert!(m.select(Some(String::new())).is_err());
     assert!(m.snapshot().selected.is_none());
+}
+
+#[test]
+fn selection_is_invalidated_when_a_transport_disappears() {
+    let monitor = Monitor::default();
+    let devices = adb::parse_list("fixture device transport_id:1\n").unwrap();
+    let key = devices[0].key();
+    monitor.replace(devices, "tracking");
+    monitor.select(Some(key.clone())).unwrap();
+    assert!(monitor.is_selected(&key));
+    monitor.replace(
+        adb::parse_list("fixture device transport_id:2\n").unwrap(),
+        "tracking",
+    );
+    assert!(!monitor.is_selected(&key));
+    assert!(monitor.snapshot().selected.is_none());
 }

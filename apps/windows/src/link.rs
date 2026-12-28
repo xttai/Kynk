@@ -15,11 +15,15 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+const DISCONNECTED: &str = "输入通道已断开，已暂停重试。请检查设备后再次切入。";
+
 #[derive(Default)]
 pub struct Link {
     ready: Mutex<Option<(String, Sender<Report>)>>,
     pub rtt: Mutex<Option<(String, std::time::Instant, f64)>>,
     pub epoch: AtomicU64,
+    failed_epoch: AtomicU64,
+    changed: Notify,
     pub running: AtomicBool,
     pub notify: Notify,
 }
@@ -31,6 +35,30 @@ impl Link {
             .as_ref()
             .filter(|(k, tx)| k == key && !tx.is_closed())
             .map(|(_, tx)| tx.clone())
+    }
+
+    // Only one foreground control request can be pending. A failed start
+    // must unblock that request without poisoning the next manual retry.
+    async fn wait_ready(
+        &self,
+        key: &str,
+        epoch: u64,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Sender<Report>, String> {
+        loop {
+            check()?;
+            if let Some(tx) = self.sender(key) {
+                return Ok(tx);
+            }
+            if self.failed_epoch.load(Acquire) == epoch {
+                return Err(DISCONNECTED.into());
+            }
+            tokio::select! {
+                _ = self.changed.notified() => {},
+                // Also observe cancellation and selection changes without a link event.
+                _ = sleep(Duration::from_millis(60)) => {},
+            }
+        }
     }
 }
 
@@ -72,12 +100,18 @@ pub async fn run(app: AppHandle) {
         if control.quitting.load(Acquire) {
             return;
         }
-        let snapshot = monitor.snapshot();
         let wanted = || {
             !monitor.suspended()
                 && ((control.busy() && !control.cancel.load(Acquire))
                     || prefs.input_options(None).is_ok_and(|p| p.quick))
         };
+        // Start, enabling quick switch, resuming ADB and quit all signal this
+        // worker. In normal idle mode there is no reason to poll the device list.
+        if !wanted() {
+            link.notify.notified().await;
+            continue;
+        }
+        let snapshot = monitor.snapshot();
         let target = snapshot.devices.iter().find(|d| {
             Some(d.key()) == snapshot.selected
                 && d.status == rustinput_device::Status::Online
@@ -86,28 +120,26 @@ pub async fn run(app: AppHandle) {
                     rustinput_device::Transport::Usb | rustinput_device::Transport::Wireless
                 )
         });
-        let Some((key, id)) = target
-            .filter(|_| wanted())
-            .and_then(|d| Some((d.key(), d.transport_id?)))
-        else {
+        let Some((key, id)) = target.and_then(|d| Some((d.key(), d.transport_id?))) else {
             tokio::select! {_=link.notify.notified()=>{},_=sleep(Duration::from_millis(500))=>{}}
             continue;
         };
-        let attempt = (key.clone(), id, link.epoch.load(Acquire));
+        let epoch = link.epoch.load(Acquire);
+        let attempt = (key.clone(), id, epoch);
         if attempted.as_ref() == Some(&attempt) {
             tokio::select! {_=link.notify.notified()=>{},_=sleep(Duration::from_millis(500))=>{}}
             continue;
         }
         attempted = Some(attempt);
-        let current = || {
-            !control.quitting.load(Acquire)
-                && monitor.snapshot().selected.as_ref() == Some(&key)
-                && wanted()
-        };
+        let current = || !control.quitting.load(Acquire) && monitor.is_selected(&key) && wanted();
         let Ok(adb) = rustinput_adb::locate(&control.root, &control.settings) else {
-            sleep(Duration::from_secs(1)).await;
+            link.failed_epoch.store(epoch, Release);
+            link.changed.notify_one();
             continue;
         };
+        if !current() {
+            continue;
+        }
         let apk = control.root.join("kynk-server.apk");
         // Buffer short bursts while Android registers the new devices.
         let (tx, rx) = usb::channel(1024);
@@ -135,8 +167,8 @@ pub async fn run(app: AppHandle) {
             result=&mut session=>result,
             signal=rx_ready=>{
                 if signal.is_ok() && current(){
-
                     *link.ready.lock().unwrap()=Some((key.clone(),tx.clone()));
+                    link.changed.notify_one();
                 }
                 loop{
                     tokio::select!{
@@ -155,8 +187,10 @@ pub async fn run(app: AppHandle) {
         *link.ready.lock().unwrap() = None;
         *link.rtt.lock().unwrap() = None;
         link.running.store(false, Release);
-        if outcome.is_err() && current() {
-            control.notice("输入通道已断开，已暂停重试。请检查设备后再次切入。".into());
+        if outcome.is_err() && current() && link.epoch.load(Acquire) == epoch {
+            link.failed_epoch.store(epoch, Release);
+            link.changed.notify_one();
+            control.notice(DISCONNECTED.into());
         }
     }
 }
@@ -165,27 +199,58 @@ pub async fn prepare(app: &AppHandle, key: &str) -> Result<Sender<Report>, Strin
     let link = app.state::<Link>();
     let control = app.state::<Control>();
     let monitor = app.state::<Monitor>();
-    if link.sender(key).is_none() {
-        link.epoch.fetch_add(1, Release);
-    }
-    link.notify.notify_one();
     timeout(Duration::from_secs(10), async {
-        loop {
+        let check = || {
             if control.cancel.load(Acquire) || control.quitting.load(Acquire) {
                 return Err(String::new());
             }
-            if monitor.suspended() || monitor.snapshot().selected.as_deref() != Some(key) {
+            if monitor.suspended() || !monitor.is_selected(key) {
                 return Err("设备已断开或切换".into());
             }
-            if let Some(tx) = link.sender(key) {
-                let (ack, reply) = oneshot::channel();
-                if tx.send(Report::Check(ack)).await.is_ok() && reply.await.is_ok() {
-                    return Ok(tx);
-                }
+            Ok(())
+        };
+        check()?;
+        let tx = match link.sender(key) {
+            Some(tx) => tx,
+            None => {
+                let epoch = link.epoch.fetch_add(1, AcqRel).wrapping_add(1);
+                link.notify.notify_one();
+                link.wait_ready(key, epoch, check).await?
             }
-            sleep(Duration::from_millis(15)).await;
-        }
+        };
+        let (ack, reply) = oneshot::channel();
+        tx.send(Report::Check(ack))
+            .await
+            .map_err(|_| DISCONNECTED)?;
+        reply.await.map_err(|_| DISCONNECTED)?;
+        check()?;
+        Ok(tx)
     })
     .await
     .map_err(|_| "控制连接超时，请检查设备和网络".to_string())?
+}
+
+#[tokio::test]
+async fn failed_attempt_unblocks_waiter_and_allows_a_fresh_retry() {
+    let link = Link::default();
+    let fail = async {
+        tokio::task::yield_now().await;
+        link.failed_epoch.store(1, Release);
+        link.changed.notify_one();
+    };
+    let (result, ()) = tokio::join!(link.wait_ready("target", 1, || Ok(())), fail);
+    assert_eq!(result.unwrap_err(), DISCONNECTED);
+    let (tx, _rx) = usb::channel(2);
+    let connect = async {
+        tokio::task::yield_now().await;
+        *link.ready.lock().unwrap() = Some(("target".into(), tx));
+        link.changed.notify_one();
+    };
+    let (result, ()) = tokio::join!(link.wait_ready("target", 2, || Ok(())), connect);
+    assert!(result.is_ok());
+    assert!(
+        link.wait_ready("target", 2, || Err("cancelled".into()))
+            .await
+            .is_err()
+    );
 }

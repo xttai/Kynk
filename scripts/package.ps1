@@ -21,6 +21,7 @@ try {
     } finally { Pop-Location }
     & cargo build --release --locked -p kynk-windows @argsOffline
     if ($LASTEXITCODE) { throw 'Windows release build failed' }
+    & "$PSScriptRoot/prepare-scrcpy.ps1" -Destination target/release -Offline:$Offline
     $output = New-Item -ItemType Directory -Force dist
     & $compiler /INPUTCHARSET UTF8 "/DVERSION=$version" "/DPLATFORM=$platform" scripts/kynk.nsi
     if ($LASTEXITCODE) { throw 'NSIS packaging failed' }

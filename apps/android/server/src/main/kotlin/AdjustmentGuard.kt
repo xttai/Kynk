@@ -20,8 +20,8 @@ internal data class Level(
     }
 }
 
-// Some Xiaomi builds accept the first key without changing the level. A new
-// control, a release or a disconnect invalidates both delayed observations.
+// Some Xiaomi builds ignore several keys while opening the panel. Observe the
+// first burst as a unit. Reversing, releasing control or disconnecting cancels it.
 internal class AdjustmentGuard(
     private val read: (Int) -> Level?,
     private val schedule: (Long, () -> Unit) -> Unit,
@@ -30,13 +30,13 @@ internal class AdjustmentGuard(
     private companion object {
         const val BURST_MS = 500L
         const val FIRST_READ_MS = 160L
-        // Measured on Xiaomi: the brightness panel can still ignore a key at 320 ms.
-        const val VOLUME_RETRY_MS = 320L
-        const val BRIGHTNESS_RETRY_MS = 640L
+        // The panel can still swallow the first volume or brightness key at 320 ms.
+        const val RETRY_MS = 640L
         const val EXPIRE_MS = 900L
     }
 
-    @Volatile private var pending: Any? = null
+    private class Pending(val action: Int, var lastTap: Long)
+    @Volatile private var pending: Pending? = null
     private var lastVolume: Long? = null
     private var lastBrightness: Long? = null
 
@@ -49,32 +49,46 @@ internal class AdjustmentGuard(
 
     // Called only by the socket reader. Repeats and rapid taps stay on the fast path.
     fun press(action: Int, tap: () -> Boolean) {
-        cancel()
         val start = now()
         val previous = if (action <= 6) lastVolume else lastBrightness
         if (action <= 6) lastVolume = start else lastBrightness = start
         val isolated = previous == null || start - previous >= BURST_MS
+        synchronized(this) {
+            val current = pending
+            if (!isolated && current?.action == action) {
+                // Serialize with the optional retry. Never sample each repeat.
+                current.lastTap = start
+                if (!tap()) pending = null
+                return
+            }
+            pending = null
+        }
         val before = if (isolated) sample(action) else null
         if (!tap() || before == null || !before.canMove(action)) return
 
-        val ticket = Any()
+        val ticket = Pending(action, start)
         pending = ticket
-        val retryAt = if (action >= 7) BRIGHTNESS_RETRY_MS else VOLUME_RETRY_MS
         fun active() = pending === ticket && now() - start < EXPIRE_MS
         // Never hold the lock during a system service call. Revalidate ownership
         // before scheduling or sending so release can safely close the HID device.
         fun verify(next: () -> Unit) {
-            if (!active() || sample(action) != before) return
-            synchronized(this) { if (active()) next() }
+            if (!active()) return
+            val unchanged = sample(action) == before
+            synchronized(this) {
+                if (!active()) return
+                if (unchanged) next() else pending = null
+            }
         }
         fun retry() {
             verify {
                 pending = null
-                tap()
+                // A held key is already producing reports. Don't race a recent
+                // one or replay missed steps when a delayed read completes.
+                if (now() - ticket.lastTap >= FIRST_READ_MS) tap()
             }
         }
         schedule(FIRST_READ_MS) {
-            verify { schedule(retryAt - FIRST_READ_MS, ::retry) }
+            verify { schedule(RETRY_MS - FIRST_READ_MS, ::retry) }
         }
     }
 }

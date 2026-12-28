@@ -157,6 +157,8 @@ pub struct Shortcuts {
     pub volume_up: Chord,
     pub brightness_down: Chord,
     pub brightness_up: Chord,
+    pub volume_mute: Chord,
+    pub global_enabled: bool,
     pub device: Chord,
 }
 impl Default for Shortcuts {
@@ -170,6 +172,8 @@ impl Default for Shortcuts {
             volume_up: Chord { mods: 0, vk: 117 },
             brightness_down: Chord { mods: 0, vk: 118 },
             brightness_up: Chord { mods: 0, vk: 119 },
+            volume_mute: Chord { mods: 0, vk: 120 },
+            global_enabled: true,
             device: Chord {
                 mods: 3,
                 vk: u16::from(b'S'),
@@ -178,8 +182,12 @@ impl Default for Shortcuts {
     }
 }
 impl Shortcuts {
+    pub fn global_switch(&self) -> Option<Chord> {
+        self.global_enabled.then_some(self.device)
+    }
+
     // Wire type 6 uses one-based action IDs in this order.
-    pub fn android(&self) -> [Chord; 8] {
+    pub fn android(&self) -> [Chord; 9] {
         [
             self.back,
             self.home,
@@ -189,6 +197,7 @@ impl Shortcuts {
             self.volume_up,
             self.brightness_down,
             self.brightness_up,
+            self.volume_mute,
         ]
     }
 
@@ -202,9 +211,10 @@ impl Shortcuts {
             ("volume_up", &mut self.volume_up),
             ("brightness_down", &mut self.brightness_down),
             ("brightness_up", &mut self.brightness_up),
+            ("volume_mute", &mut self.volume_mute),
         ] {
             if saved.get(name).is_none() && used.iter().filter(|&&c| c == *key).count() > 1 {
-                // Avoid Alt+F4. There are at most eight other bindings.
+                // Avoid Alt+F4. There are at most nine other bindings.
                 if let Some(mods) = [2, 4, 6, 3, 5, 7, 8, 10, 12]
                     .into_iter()
                     .find(|&mods| !used.contains(&Chord { mods, vk: key.vk }))
@@ -241,6 +251,30 @@ impl Shortcuts {
         }
         Ok(())
     }
+}
+#[test]
+fn disabling_global_switch_preserves_the_return_chord() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(
+        &path,
+        r#"{"schema":1,"auto_reconnect":true,"shortcuts":{"device":{"mods":0,"vk":120}}}"#,
+    )
+    .unwrap();
+    let mut cfg = Settings::load(&path).unwrap();
+    assert_eq!(cfg.shortcuts.volume_mute, Chord { mods: 2, vk: 120 });
+    assert_eq!(
+        cfg.shortcuts.global_switch(),
+        Some(Chord { mods: 0, vk: 120 })
+    );
+    cfg.shortcuts.global_enabled = false;
+    cfg.save(&path).unwrap();
+    let mut loaded = Settings::load(&path).unwrap().shortcuts;
+    assert_eq!(loaded, cfg.shortcuts);
+    assert_eq!(loaded.global_switch(), None);
+    assert_eq!(loaded.device.vk, 120);
+    loaded.device = loaded.volume_down;
+    assert!(loaded.validate().is_err());
 }
 #[test]
 fn migrate_shortcuts_and_detect_conflict() {
@@ -291,7 +325,7 @@ fn android_defaults_and_conflicts() {
     let mut sc = Shortcuts::default();
     assert_eq!(
         sc.android(),
-        [114, 113, 112, 115, 116, 117, 118, 119].map(|vk| Chord { mods: 0, vk })
+        [114, 113, 112, 115, 116, 117, 118, 119, 120].map(|vk| Chord { mods: 0, vk })
     );
     sc.brightness_up = sc.volume_down;
     assert!(sc.validate().is_err());
@@ -338,9 +372,11 @@ fn default_switch_and_saved_override() {
     let mut cfg = Settings::load(&path).unwrap();
     assert_eq!(cfg.shortcuts.device, Chord { mods: 3, vk: 83 });
     cfg.shortcuts.device.vk = 120;
+    assert!(cfg.shortcuts.validate().is_ok());
+    cfg.shortcuts.volume_mute = cfg.shortcuts.device;
+    assert!(cfg.shortcuts.validate().is_err());
+    cfg.shortcuts.volume_mute.vk = 121;
+    assert!(cfg.shortcuts.validate().is_ok());
     cfg.save(&path).unwrap();
-    assert_eq!(
-        Settings::load(&path).unwrap().shortcuts.device,
-        cfg.shortcuts.device
-    );
+    assert_eq!(Settings::load(&path).unwrap().shortcuts, cfg.shortcuts);
 }
