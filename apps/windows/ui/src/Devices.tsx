@@ -15,6 +15,10 @@ export type Device = {
   sdk:number|null
   diagnostic:string|null
 }
+export const keyOf=(d:Device)=>(d.transport_id??0)+':'+d.serial
+export const label=(d:Device)=>[d.manufacturer,d.model].filter(Boolean).join(' ')||d.serial
+export const eligible=(d:Device)=>(d.transport==='Usb'||d.transport==='Wireless') && d.status==='Online' && d.transport_id!==null
+
 export type Snapshot = {
   mode:keyof typeof modes
   version:string|null

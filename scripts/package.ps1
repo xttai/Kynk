@@ -10,7 +10,8 @@ try {
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
     $platform = (Resolve-Path (Join-Path $sdk 'platform-tools')).Path
     $version = (Get-Content apps/windows/tauri.conf.json -Raw | ConvertFrom-Json).version
-    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+    if ($version -notmatch '^(\d+\.\d+\.\d+)(?:-beta)?$') { throw 'Invalid release version' }
+    $numericVersion = $Matches[1]
     $argsOffline = @()
     if ($Offline) { $argsOffline += '--offline' }
     & "$PSScriptRoot/verify.ps1" -Target Windows -Offline:$Offline
@@ -23,7 +24,7 @@ try {
     if ($LASTEXITCODE) { throw 'Windows release build failed' }
     & "$PSScriptRoot/prepare-scrcpy.ps1" -Destination target/release -Offline:$Offline
     $output = New-Item -ItemType Directory -Force dist
-    & $compiler /INPUTCHARSET UTF8 "/DVERSION=$version" "/DPLATFORM=$platform" scripts/kynk.nsi
+    & $compiler /INPUTCHARSET UTF8 "/DVERSION=$version" "/DNUMERIC_VERSION=$numericVersion" "/DPLATFORM=$platform" scripts/kynk.nsi
     if ($LASTEXITCODE) { throw 'NSIS packaging failed' }
     $name = "Kynk-$version-windows-x64-setup.exe"
     $package = Join-Path $output.FullName $name

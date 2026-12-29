@@ -3,10 +3,11 @@ import {createRoot} from 'react-dom/client'
 import {English,useText} from './i18n'
 import {invoke} from './platform.android'
 import {Appearance,useAppearance} from './Appearance'
-import {eligible,keyOf,label} from './Shell'
 import {MobileIcon as Icon} from './MobileIcon'
-import {links,states,type Snapshot} from './Devices'
+import {AndroidMark} from './AndroidMark'
+import {links,states,eligible,keyOf,label,type Snapshot} from './Devices'
 import {AndroidAudio,type PcAudioState} from './AndroidAudio'
+import {useAndroidUpdate} from './AndroidUpdate'
 import {AndroidConnect,type Step} from './AndroidConnect'
 import {AndroidQuality,QualityLink,useQuality} from './AndroidQuality'
 import './theme.css'
@@ -81,6 +82,7 @@ function App({english,language,change}:{english:boolean,language:string,change:(
   const exitOption=tx('退出时关闭被控端无线调试','Turn off wireless debugging on exit')
   function connect(next:Step){setStep(next);go('connect')}
   const busy=pending||!!data?.busy
+  const update=useAndroidUpdate(english,busy)
   const devices=data?.devices??[]
   const online=devices.filter(eligible)
   const target=online.find(d=>keyOf(d)===data?.selected)??(online.length===1?online[0]:undefined)
@@ -117,9 +119,9 @@ function App({english,language,change}:{english:boolean,language:string,change:(
     }
   },[])
   useEffect(()=>{
-    if((page!=='devices'&&page!=='audio')||busy)return
-    // Refresh the receiver state on its page, and device presence on the dashboard.
-    const timer=setInterval(()=>{if(!document.hidden)void refresh()},page==='audio'?800:5000)
+    if(page!=='devices'||busy)return
+    // Native playback transitions are pushed to the visible WebView.
+    const timer=setInterval(()=>{if(!document.hidden)void refresh()},5000)
     return ()=>clearInterval(timer)
   },[page,busy])
 
@@ -129,14 +131,14 @@ function App({english,language,change}:{english:boolean,language:string,change:(
   useEffect(()=>{void invoke('language',{english})},[english])
   return <main>
     <aside>
-      <div className="brand"><span>K</span>Kynk</div>
+      <div className="brand"><AndroidMark/>Kynk</div>
       <nav>{navigation.map(id=><button key={id} aria-current={page===id?'page':undefined}
         onClick={()=>{if(page!==id){if(id==='connect')connect(last||items?2:0);else go(id)}}}>
         <span><Icon name={tabs[id][2]}/></span>{title(id)}
       </button>)}</nav>
     </aside>
     <article><div key={page} className="page">
-      <header><h1>{page==='devices'?<><span className="phoneBrand">Kynk</span><span className="tabTitle">{tx('我的设备','My devices')}</span></>:title(page)}</h1>
+      <header><h1>{page==='devices'?<><span className="phoneBrand"><AndroidMark/>Kynk</span><span className="tabTitle">{tx('我的设备','My devices')}</span></>:title(page)}</h1>
         {page==='devices'&&<button className="iconAction" aria-label={t('刷新')} disabled={busy} onClick={()=>void run('adb_refresh',{})}><Icon name="refresh"/></button>}
       </header>
       {error&&<div role="alert">{t(error)}
@@ -233,7 +235,8 @@ function App({english,language,change}:{english:boolean,language:string,change:(
           <Appearance {...appearance}/>
           <h3>{tx('关于','About')}</h3>
           <section>
-            <button className="row" onClick={()=>void run('open_project',{})}><div>Kynk · {data?.appVersion}<small>xuan_ · GitHub</small></div><Icon name="arrow"/></button>
+            <button className="row" onClick={()=>void run('open_project',{})}><AndroidMark/><div>Kynk · {data?.appVersion}<small>xuan_ · GitHub</small></div><Icon name="arrow"/></button>
+            {update}
             <div className="row"><div>scrcpy 4.0<small>Genymobile · Romain Vimont</small></div>Apache 2.0</div>
           </section>
           <button className="quitKynk" disabled={busy} onClick={()=>void invoke('exit_app')}>{tx('退出 Kynk','Quit Kynk')}</button>

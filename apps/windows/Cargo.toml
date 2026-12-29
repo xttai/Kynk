@@ -17,7 +17,7 @@ winreg = "0.56"
 windows = {version="0.62",features=["Win32_Media_Audio","Win32_Media_Audio_Endpoints","Win32_System_Com_StructuredStorage","Win32_System_Variant"]}
 windows-core = "0.62"
 rustinput-clipboard = {path="../../crates/clipboard"}
-tokio = {version="1",features=["time","rt","io-util","macros","sync"]}
+tokio = {version="1",features=["time","rt-multi-thread","io-util","macros","sync"]}
 tauri = { version="2", features=["custom-protocol"] }
 rustinput-core = { path="../../crates/core" }
 rustinput-logging = { path="../../crates/logging" }

@@ -14,12 +14,19 @@ esac
 # Do not change anything if the user returned while su was awaiting approval.
 echo ready
 read -r -t 3 request && [ "$request" = begin ] || exit 1
+# A system policy may have changed while the PC was confirming entry.
+# Never claim a change made by another owner.
+case "$(state)" in
+    "Power save: off") echo unchanged; exit 0 ;;
+    "Power save: on") ;;
+    *) exit 1 ;;
+esac
 restore() {
     trap - EXIT
     trap "" HUP INT TERM PIPE
     for delay in 0 0.1 0.3 1; do
         sleep "$delay"
-        "$iw" dev wlan0 set power_save on >/dev/null 2>&1
+        [ "$(state)" = "Power save: on" ] || "$iw" dev wlan0 set power_save on >/dev/null 2>&1
         if [ "$(state)" = "Power save: on" ]; then
             echo restored
             return

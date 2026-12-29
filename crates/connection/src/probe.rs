@@ -15,6 +15,128 @@ async fn attach(tx: &Sender<Report>) {
     attached.await.unwrap();
 }
 
+// Exercise the real ADB forward, framing and Android reader without opening
+// UHID, requesting a wakeup, or taking a Wi-Fi power lease.
+#[tokio::test]
+#[ignore = "explicit idle tablet only; temporary server and heartbeat traffic"]
+async fn heartbeat_only() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = test_apk();
+    let (tx, rx) = channel(1);
+    let mut samples = Vec::new();
+    let sparse = std::env::var("RI_TEST_SPARSE").ok();
+    let result = run_observed(
+        &adb,
+        id,
+        &apk,
+        rx,
+        sparse.as_deref() == Some("wireless"),
+        move || {
+            tokio::spawn(async move {
+                if let Some(mode) = sparse {
+                    // Compare only the heartbeat schedules. No Check traffic.
+                    if mode == "wireless" {
+                        tx.send(Report::ProbeWirelessTiming).await.unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_secs(90)).await;
+                    let _ = tx.send(Report::Stop).await;
+                    return;
+                }
+                let start = std::time::Instant::now();
+                let mut interval = tokio::time::interval(Duration::from_millis(8));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                while start.elapsed() < Duration::from_secs(90) {
+                    interval.tick().await;
+                    let (ack, received) = tokio::sync::oneshot::channel();
+                    if tx.send(Report::Check(ack)).await.is_err() || received.await.is_err() {
+                        return;
+                    }
+                }
+                let _ = tx.send(Report::Stop).await;
+            });
+        },
+        |event| {
+            if let Observation::RoundTrip(rtt) = event {
+                samples.push(rtt.as_micros());
+            }
+        },
+    )
+    .await;
+    samples.sort_unstable();
+    let n = samples.len();
+    if n > 0 {
+        println!(
+            "heartbeat only, us: n={n} median={} p95={} p99={} max={} over33ms={} over100ms={}",
+            samples[n / 2],
+            samples[n * 95 / 100],
+            samples[n * 99 / 100],
+            samples[n - 1],
+            samples.iter().filter(|&&t| t > 33_000).count(),
+            samples.iter().filter(|&&t| t > 100_000).count()
+        );
+    }
+    result.unwrap();
+    assert!(n > 0);
+}
+
+// Pause just the heartbeat task. No change to Wi-Fi, adbd, or the tablet's
+// other traffic. The server must reject the old acknowledgement and continue.
+#[tokio::test]
+#[ignore = "explicit idle tablet only; temporary server, no HID or wakeup"]
+async fn wireless_recovery_without_input() {
+    let id = std::env::var("RI_TEST_TRANSPORT").unwrap().parse().unwrap();
+    let adb =
+        PathBuf::from(std::env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+    let apk = test_apk();
+    let (tx, rx) = channel(2);
+    let (signal, mut events) = channel(64);
+    let mut session = std::pin::pin!(run_observed(
+        &adb,
+        id,
+        &apk,
+        rx,
+        true,
+        || tx.try_send(Report::ProbeWirelessTiming).unwrap(),
+        |event| signal.try_send(event).unwrap()
+    ));
+    let mut responses = 0;
+    let mut restored = 0;
+    let mut stopping = false;
+    let deadline = tokio::time::sleep(Duration::from_secs(28));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            done = &mut session => { done.unwrap(); break; }
+            _ = &mut deadline, if !stopping => {
+                stopping = true;
+                tx.try_send(Report::Stop).unwrap();
+            }
+            Some(event) = events.recv(), if !stopping => match event {
+                Observation::RoundTrip(_) => {
+                    responses += 1;
+                    if responses == 3 {
+                        if let Some(delay) = [1700, 2450, 3600].get(restored) {
+                            tokio::time::sleep(Duration::from_millis(*delay)).await;
+                        } else {
+                            stopping = true;
+                            tx.try_send(Report::Stop).unwrap();
+                        }
+                    }
+                }
+                Observation::Recovered { tablet_gap: true } => {
+                    restored += 1;
+                    responses = 0;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(restored, 3);
+    assert!(responses >= 3);
+}
+
 #[tokio::test]
 #[ignore = "explicit idle device only; temporarily attaches HID without waking or sending input"]
 async fn idle_attach_release() {

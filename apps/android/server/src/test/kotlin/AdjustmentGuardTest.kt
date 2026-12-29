@@ -21,6 +21,33 @@ class AdjustmentGuardTest {
         task()
     }
 
+    @Test fun immediateF8AfterF7RetriesOnlyTheSwallowedIncrease() {
+        press(7)
+        clock += 75
+        level = Level(4f, 0f, 10f)
+        press(8)
+        tick() // stale F7
+        tick()
+        tick()
+        assertEquals(listOf(32, 0, 64, 0, 64, 0), reports)
+        assertTrue(scheduled.isEmpty())
+    }
+
+    @Test fun quickReversalThatWorkedOrLostControlNeverRepeats() {
+        press(7)
+        press(8)
+        level = Level(6f, 0f, 10f)
+        tick()
+        tick()
+        assertTrue(scheduled.isEmpty())
+        guard.cancel()
+        press(8)
+        guard.cancel()
+        tick()
+        assertTrue(scheduled.isEmpty())
+        assertEquals(listOf(32, 0, 64, 0, 64, 0), reports)
+    }
+
     @Test fun unchangedIsRetriedOnlyOnceAndAlwaysReleased() {
         for (id in 5..8) {
             clock += 1000

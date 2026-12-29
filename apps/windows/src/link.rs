@@ -1,10 +1,10 @@
 //! A single prepared transport for the selected device. It never captures input.
 use crate::control::Control;
-use rustinput_connection::usb::{self, Report, Sender};
+use rustinput_connection::usb::{self, Observation, Report, Sender};
 use rustinput_core::{Preferences, monitor::Monitor};
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering::*},
     },
     time::Duration,
@@ -18,9 +18,52 @@ use tokio::{
 const DISCONNECTED: &str = "输入通道已断开，已暂停重试。请检查设备后再次切入。";
 
 #[derive(Default)]
+pub struct Metrics {
+    pub recent: Option<(String, std::time::Instant, f64)>,
+    pub peak_ms: Option<f64>,
+    pub failure: Option<&'static str>,
+    pub recovered: u32,
+    pub tablet_gaps: u32,
+    pub recovering: Arc<AtomicBool>,
+}
+
+impl Metrics {
+    fn record(&mut self, key: &str, event: Observation) {
+        self.failure = Some(match event {
+            Observation::RoundTrip(elapsed) => {
+                let ms = elapsed.as_secs_f64() * 1000.0;
+                if let Some(peak) = self.peak_ms.as_mut() {
+                    *peak = peak.max(ms);
+                }
+                self.recent = Some((key.to_owned(), std::time::Instant::now(), ms));
+                return;
+            }
+            Observation::HeartbeatTimeout => "输入心跳超时（900 毫秒）",
+            Observation::WirelessRecoveryFailed => "无线输入通道 5 秒内未恢复，已返回电脑",
+            Observation::Recovering => {
+                self.recovering.store(true, Release);
+                return;
+            }
+            Observation::Recovered { tablet_gap } => {
+                self.recovering.store(false, Release);
+                if self.peak_ms.is_some() {
+                    self.recovered += 1;
+                    self.tablet_gaps += u32::from(tablet_gap);
+                }
+                return;
+            }
+            Observation::ActivationTimeout => "安卓键鼠接入超时（1200 毫秒）",
+            Observation::WriteTimeout => "输入通道写入超时（300 毫秒）",
+            Observation::InvalidReply => "安卓输入服务回复异常",
+            Observation::Closed => "ADB 输入通道中断",
+        });
+    }
+}
+
+#[derive(Default)]
 pub struct Link {
     ready: Mutex<Option<(String, Sender<Report>)>>,
-    pub rtt: Mutex<Option<(String, std::time::Instant, f64)>>,
+    pub metrics: Mutex<Metrics>,
     pub epoch: AtomicU64,
     failed_epoch: AtomicU64,
     changed: Notify,
@@ -96,6 +139,7 @@ pub async fn run(app: AppHandle) {
     let control = app.state::<Control>();
     let prefs = app.state::<Preferences>();
     let mut attempted = None;
+    let mut selection = monitor.watch_selection();
     loop {
         if control.quitting.load(Acquire) {
             return;
@@ -120,14 +164,22 @@ pub async fn run(app: AppHandle) {
                     rustinput_device::Transport::Usb | rustinput_device::Transport::Wireless
                 )
         });
-        let Some((key, id)) = target.and_then(|d| Some((d.key(), d.transport_id?))) else {
-            tokio::select! {_=link.notify.notified()=>{},_=sleep(Duration::from_millis(500))=>{}}
+        let Some((key, id, wireless)) = target.and_then(|d| {
+            Some((
+                d.key(),
+                d.transport_id?,
+                d.transport == rustinput_device::Transport::Wireless,
+            ))
+        }) else {
+            // Selecting the same online device again is a fresh request.
+            attempted = None;
+            tokio::select! {_=link.notify.notified()=>{},_=selection.changed()=>{}}
             continue;
         };
         let epoch = link.epoch.load(Acquire);
         let attempt = (key.clone(), id, epoch);
         if attempted.as_ref() == Some(&attempt) {
-            tokio::select! {_=link.notify.notified()=>{},_=sleep(Duration::from_millis(500))=>{}}
+            tokio::select! {_=link.notify.notified()=>{},_=selection.changed()=>{}}
             continue;
         }
         attempted = Some(attempt);
@@ -145,21 +197,17 @@ pub async fn run(app: AppHandle) {
         let (tx, rx) = usb::channel(1024);
         link.running.store(true, Release);
         let (ready, rx_ready) = oneshot::channel();
-        let session = usb::run_measured(
+        *link.metrics.lock().unwrap() = Metrics::default();
+        let session = usb::run_observed(
             &adb,
             id,
             &apk,
             rx,
+            wireless,
             move || {
                 let _ = ready.send(());
             },
-            |elapsed| {
-                *link.rtt.lock().unwrap() = Some((
-                    key.clone(),
-                    std::time::Instant::now(),
-                    elapsed.as_secs_f64() * 1000.0,
-                ));
-            },
+            |event| link.metrics.lock().unwrap().record(&key, event),
         );
         tokio::pin!(session);
         // Always drive the tunnel to completion so its forward and APK are cleaned up.
@@ -173,7 +221,7 @@ pub async fn run(app: AppHandle) {
                 loop{
                     tokio::select!{
                         result=&mut session=>break result,
-                        _=sleep(Duration::from_millis(180))=>{},
+                        _=selection.changed()=>{},
                         _=link.notify.notified()=>{}
                     }
                     if !current() || tx.is_closed(){
@@ -185,17 +233,18 @@ pub async fn run(app: AppHandle) {
             }
         };
         *link.ready.lock().unwrap() = None;
-        *link.rtt.lock().unwrap() = None;
+        link.metrics.lock().unwrap().recent = None;
         link.running.store(false, Release);
         if outcome.is_err() && current() && link.epoch.load(Acquire) == epoch {
             link.failed_epoch.store(epoch, Release);
             link.changed.notify_one();
-            control.notice(DISCONNECTED.into());
+            let cause = link.metrics.lock().unwrap().failure.unwrap_or(DISCONNECTED);
+            control.notice(cause.into());
         }
     }
 }
 
-pub async fn prepare(app: &AppHandle, key: &str) -> Result<Sender<Report>, String> {
+pub async fn prepare(app: &AppHandle, key: &str, logging: bool) -> Result<Sender<Report>, String> {
     let link = app.state::<Link>();
     let control = app.state::<Control>();
     let monitor = app.state::<Monitor>();
@@ -224,10 +273,40 @@ pub async fn prepare(app: &AppHandle, key: &str) -> Result<Sender<Report>, Strin
             .map_err(|_| DISCONNECTED)?;
         reply.await.map_err(|_| DISCONNECTED)?;
         check()?;
+        // A prepared channel may have spent hours idle since its last use.
+        let mut metrics = link.metrics.lock().unwrap();
+        metrics.recovering.store(false, Release);
+        metrics.recovered = 0;
+        metrics.tablet_gaps = 0;
+        metrics.peak_ms = logging.then(|| metrics.recent.as_ref().map_or(0.0, |(_, _, ms)| *ms));
         Ok(tx)
     })
     .await
     .map_err(|_| "控制连接超时，请检查设备和网络".to_string())?
+}
+
+#[test]
+fn heartbeat_peak_survives_recovery_and_failure() {
+    let mut metrics = Metrics::default();
+    metrics.record("test", Observation::RoundTrip(Duration::from_millis(500)));
+    assert!(metrics.peak_ms.is_none());
+    metrics.record("test", Observation::Recovered { tablet_gap: true });
+    assert_eq!((metrics.recovered, metrics.tablet_gaps), (0, 0));
+    metrics.peak_ms = Some(0.0);
+    for tablet_gap in [true, false] {
+        metrics.record("test", Observation::Recovering);
+        assert!(metrics.recovering.load(Acquire));
+        metrics.record("test", Observation::Recovered { tablet_gap });
+        assert!(!metrics.recovering.load(Acquire));
+    }
+    assert_eq!((metrics.recovered, metrics.tablet_gaps), (2, 1));
+    for ms in [2, 268, 4] {
+        metrics.record("test", Observation::RoundTrip(Duration::from_millis(ms)));
+    }
+    assert_eq!(metrics.recent.as_ref().unwrap().2, 4.0);
+    metrics.record("test", Observation::HeartbeatTimeout);
+    assert_eq!(metrics.peak_ms, Some(268.0));
+    assert_eq!(metrics.failure, Some("输入心跳超时（900 毫秒）"));
 }
 
 #[tokio::test]

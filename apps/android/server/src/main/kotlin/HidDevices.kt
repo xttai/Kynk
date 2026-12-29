@@ -74,6 +74,10 @@ internal class HidDevices : InputDevices {
         }
     }
 
+    override fun scheduleRelease(delayNanos: Long, task: Runnable) {
+        checks.schedule(task, delayNanos, TimeUnit.NANOSECONDS)
+    }
+
     override fun close() {
         panel.release()
         guard?.cancel()

@@ -1,8 +1,8 @@
-# Kynk 0.4.0
+# Kynk 0.4.1
 
 用电脑键鼠控制安卓，或在一台安卓设备上直接触控另一台。电脑和安卓还可以[互相转发声音](#音频转发)。
 
-[**下载 Windows 安装包**](https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-windows-x64-setup.exe) · [**下载安卓 APK**](https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-android.apk) · [发布说明与校验文件](https://github.com/xttai/Kynk/releases/tag/v0.4.0) · [English](README.en.md) · [首页](README.md)
+[**下载 Windows 安装包**](https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-windows-x64-setup.exe) · [**下载安卓 APK**](https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-android.apk) · [发布说明与校验文件](https://github.com/xttai/Kynk/releases/tag/v0.4.1) · [English](README.en.md) · [首页](README.md)
 
 作者 [xuan_ (@xttai)](https://github.com/xttai) · [MIT 许可证](LICENSE) · [参与贡献](CONTRIBUTING.md)
 
@@ -58,6 +58,12 @@ Get-FileHash .\Kynk-*-windows-x64-setup.exe -Algorithm SHA256
 面向 Windows 11 与 Android 的开源键鼠共享项目。当前版本支持 USB 与无线 ADB 键鼠控制。桌面程序可跟踪 ADB、选择在线端点、显示授权状态和驱动问题，无需安装 Android App。可按需开启双向纯文本复制粘贴。
 
 ## 从 GitHub 更新
+
+**安卓**　使用 0.4.0 正式版时，请先从[发布页](https://github.com/xttai/Kynk/releases/latest)下载新版 APK 并覆盖安装。调试版与正式版签名不同，无法直接互相覆盖。
+
+从 0.4.1 起，在「设置 → 关于」点「检查更新」。结束连接操作、控制和音频转发后，点「下载更新」。应用会检查文件大小、SHA-256、包名、版本和签名。点「安装更新」后按系统提示确认。若系统要求允许此来源安装应用，授权后返回，再点一次「安装更新」。
+
+**Windows**
 
 打开「关于 → 检查更新」，手动查询 [GitHub 正式版](https://github.com/xttai/Kynk/releases/latest)。启动时不会自动查询。点击「发布说明」可在浏览器查看改动。
 

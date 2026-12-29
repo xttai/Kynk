@@ -13,7 +13,10 @@ Var PurgeBox
 Name "Kynk ${VERSION}"
 OutFile "..\dist\Kynk-${VERSION}-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Kynk"
-VIProductVersion "${VERSION}.0"
+!ifndef NUMERIC_VERSION
+  !define NUMERIC_VERSION "${VERSION}"
+!endif
+VIProductVersion "${NUMERIC_VERSION}.0"
 VIAddVersionKey "ProductName" "Kynk"
 VIAddVersionKey "FileDescription" "Kynk Setup"
 VIAddVersionKey "CompanyName" "xuan_"

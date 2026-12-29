@@ -62,7 +62,10 @@ class SessionFeaturesTest {
                         assertSame(previous,block)
                         assertEquals(1,block.int)
                         session.stop()
-                    } else previous = block
+                    } else {
+                        previous = block
+                        block.position(block.limit())
+                    }
                 }
                 override fun close() { released = true }
             }
@@ -86,6 +89,35 @@ class SessionFeaturesTest {
         }
         assertThrows(EOFException::class.java) { parse(4) }
         assertEquals(6,closed)
+    }
+
+    @Test fun mirroredPlaybackKeepsRemainderAndStopsDuringShortWrite() {
+        val session = MirrorSession()
+        val source = Buffer().writeInt(0x00726177).writeLong(0).writeInt(12)
+            .writeInt(1).writeInt(2).writeInt(3)
+        val heard = mutableListOf<Int>()
+        readAudio(source,session) {
+            object : AudioOutput {
+                override fun play(block: ByteBuffer) {
+                    heard.add(block.int)
+                    if (heard.size == 2) session.stop()
+                }
+                override fun close() {}
+            }
+        }
+        assertEquals(listOf(1,2),heard)
+    }
+
+    @Test fun startupReserveIsBoundedAndDecaysOnlyAfterStablePlayback() {
+        val reserve = AudioReserve()
+        assertEquals(25,reserve.millis)
+        repeat(9) { reserve.observe(it+1) }
+        assertEquals(50,reserve.millis)
+        repeat(19) { assertFalse(reserve.observe(9)) }
+        assertTrue(reserve.observe(9))
+        assertEquals(45,reserve.millis)
+        repeat(200) { reserve.observe(9) }
+        assertEquals(25,reserve.millis)
     }
 
     @Test fun onlySelectedOnlineWirelessPeerWithOptInMayChangeSettings() {

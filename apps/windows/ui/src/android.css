@@ -10,7 +10,7 @@
   & main {grid-template-columns:112px minmax(0,1fr)}
   & aside {gap:36px;padding:26px 8px;align-items:center;scrollbar-width:none}
   & .brand {padding:0;gap:6px;letter-spacing:-.6px;font-size:18px}
-  & .brand>span {font-size:15px;background:var(--accent);color:var(--ink);border-radius:10px;padding:3px 8px}
+  & .androidMark {width:32px;height:32px;flex:none;border-radius:22%;box-shadow:0 0 0 1px var(--line)}
   & nav {display:flex;flex-direction:column;width:100%;gap:14px}
   & nav button {margin:0;min-width:0;gap:4px;flex-direction:column;justify-content:center;padding:4px 0;
     font-size:13px;line-height:18px;min-height:54px;border:0;background:none;color:var(--sub)}
@@ -100,7 +100,7 @@
 @media(max-width:879px){
   :root[data-platform=android] {
     & main {grid-template-columns:96px minmax(0,1fr)}
-    & .brand>span {display:none}
+    & .brand .androidMark {width:26px;height:26px}
     & .panels {grid-template-columns:minmax(0,1fr);gap:20px}
     & .page {max-width:680px}
     & .heroCopy {min-height:128px}
@@ -111,7 +111,7 @@
     & main {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
     & aside {grid-row:2;padding:7px 4px max(8px,env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--line)}
     & .brand,& .tabTitle {display:none}
-    & .phoneBrand {display:inline}
+    & .phoneBrand {display:flex;align-items:center;gap:9px}
     & nav {flex-direction:row;gap:0}
     & nav button {line-height:16px;font-size:12px;gap:3px;padding:0}
     & .page {padding:16px 16px 28px}

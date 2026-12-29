@@ -1,13 +1,15 @@
-use rustinput_protocol::{Kind, header, parse};
-use std::{io, path::Path, time::Duration};
+use rustinput_protocol::{Kind, WIRELESS_PING, header, parse};
+use std::{collections::VecDeque, io, path::Path, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     sync::mpsc::Receiver,
-    time::{interval, timeout},
+    time::{Instant, Interval, MissedTickBehavior, interval_at, timeout},
 };
 
 pub enum Report {
+    #[cfg(test)]
+    ProbeWirelessTiming,
     Check(tokio::sync::oneshot::Sender<()>),
     Activate(bool, tokio::sync::oneshot::Sender<()>),
     Release,
@@ -17,6 +19,28 @@ pub enum Report {
     Stop,
 }
 pub use tokio::sync::mpsc::{Sender, channel};
+
+const WRITE_TIMEOUT: Duration = Duration::from_millis(300);
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(900);
+const STANDARD_PERIOD: Duration = Duration::from_millis(650);
+const WIRELESS_PERIOD: Duration = Duration::from_millis(200);
+// The wireless service allows six seconds only with all HID controls up.
+const RECOVERY_LIMIT: Duration = Duration::from_secs(5);
+const MAX_PROBES: usize = 28;
+const ACTIVATION_TIMEOUT: Duration = Duration::from_millis(1200);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Observation {
+    RoundTrip(Duration),
+    HeartbeatTimeout,
+    WirelessRecoveryFailed,
+    Recovering,
+    Recovered { tablet_gap: bool },
+    ActivationTimeout,
+    WriteTimeout,
+    InvalidReply,
+    Closed,
+}
 
 struct Stream {
     socket: TcpStream,
@@ -59,7 +83,24 @@ pub async fn run_measured(
     apk: &Path,
     queue: Receiver<Report>,
     ready: impl FnOnce(),
-    observe: impl FnMut(Duration),
+    mut observe: impl FnMut(Duration),
+) -> io::Result<()> {
+    run_observed(exe, transport, apk, queue, false, ready, |event| {
+        if let Observation::RoundTrip(elapsed) = event {
+            observe(elapsed);
+        }
+    })
+    .await
+}
+
+pub async fn run_observed(
+    exe: &Path,
+    transport: u64,
+    apk: &Path,
+    queue: Receiver<Report>,
+    wireless: bool,
+    ready: impl FnOnce(),
+    observe: impl FnMut(Observation),
 ) -> io::Result<()> {
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| io::Error::other("随机数生成失败"))?;
@@ -76,65 +117,218 @@ pub async fn run_measured(
         stream.socket.write_all(auth.as_bytes()).await?;
         // An older server creates devices as soon as it sees 'R' (RINP).
         // Select the explicit-activation mode before sending any frame.
-        stream.socket.write_all(b"I\x01").await?;
+        stream
+            .socket
+            .write_all(&[b'I', if wireless { 2 } else { 1 }])
+            .await?;
         timeout(Duration::from_secs(3), stream.ping()).await??;
         ready();
-        pump(stream, queue, observe).await
+        pump(stream, queue, wireless, observe).await
     })
     .await
 }
 
-// Keep exactly one heartbeat outstanding. A partial reply must survive a queue wakeup.
 async fn pump(
-    mut stream: Stream,
+    stream: Stream,
     mut queue: Receiver<Report>,
-    mut observe: impl FnMut(Duration),
+    wireless: bool,
+    mut observe: impl FnMut(Observation),
 ) -> io::Result<()> {
-    use tokio::time::{Instant, MissedTickBehavior, timeout_at};
-    let mut tick = interval(Duration::from_millis(650));
-    tick.tick().await;
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut pending = None;
+    // Publish the cause before dropping the receiver. The capture thread
+    // returns as soon as the queue closes, well before ADB finishes cleanup.
+    let mut failure = None;
+    let result = forward(stream, &mut queue, wireless, &mut observe, &mut failure).await;
+    if let Err(error) = &result {
+        observe(match error.kind() {
+            io::ErrorKind::TimedOut => failure.unwrap_or(Observation::Closed),
+            io::ErrorKind::InvalidData => Observation::InvalidReply,
+            _ => Observation::Closed,
+        });
+    }
+    result
+}
+
+fn heartbeat_timer(period: Duration) -> Interval {
+    let mut timer = interval_at(Instant::now() + period, period);
+    timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    timer
+}
+
+// Logical HID state sent on this stream. Never resume a pre-stall gesture.
+#[derive(Default)]
+struct InputState {
+    keys: bool,
+    buttons: bool,
+}
+
+impl InputState {
+    // A stalled reply path can leave the Android reader running normally.
+    // Neutralize held controls before sending any probe that can resume input.
+    async fn release_held(
+        &mut self,
+        stream: &mut Stream,
+        discard: &mut Discard,
+        failure: &mut Option<Observation>,
+    ) -> io::Result<()> {
+        if self.buttons {
+            discard.buttons = true;
+            send_report(stream, 3, &[0; 7], failure).await?;
+        }
+        if self.keys {
+            discard.keys = true;
+            send_report(stream, 4, &[0; 8], failure).await?;
+        }
+        *self = Self::default();
+        Ok(())
+    }
+}
+
+// Suppress complete gestures which began while disconnected, including
+// full-state keyboard/mouse reports that still contain a held control.
+#[derive(Default)]
+struct Discard {
+    keys: bool,
+    buttons: bool,
+    queued: usize,
+}
+
+impl Discard {
+    fn skip(&mut self, msg: &Option<Report>, paused: bool) -> bool {
+        let discard = paused || self.queued != 0;
+        self.queued = self.queued.saturating_sub(1);
+        match msg {
+            Some(Report::Mouse(b)) if discard || self.buttons => self.buttons = b[0] != 0,
+            Some(Report::Keyboard(b)) if discard || self.keys => self.keys = *b != [0; 8],
+            Some(Report::Navigation(_)) if discard || self.keys => {}
+            _ => return false,
+        }
+        true
+    }
+}
+
+struct Recovery {
+    start: Instant,
+    // Require a probe issued after the first delayed reply was received.
+    through: Option<u64>,
+    tablet_gap: bool,
+}
+
+impl Recovery {
+    fn new(start: Instant) -> Self {
+        Self {
+            start,
+            through: None,
+            tablet_gap: false,
+        }
+    }
+}
+
+// Keep probing through a wireless stall. Neither a queued reply nor a
+// partial read extends the deadline. Only a new round trip resumes input.
+async fn forward(
+    mut stream: Stream,
+    queue: &mut Receiver<Report>,
+    wireless: bool,
+    mut observe: impl FnMut(Observation),
+    failure: &mut Option<Observation>,
+) -> io::Result<()> {
+    use tokio::time::sleep_until;
+    let mut tick = heartbeat_timer(STANDARD_PERIOD);
+    let mut pending = VecDeque::<(u64, Instant)>::with_capacity(2);
+    let mut input = InputState::default();
+    let mut discard = Discard::default();
+    let mut recovery: Option<Recovery> = None;
+    let mut draining = None;
+    let mut last_ack = 0u64;
     let mut reply = [0; 32];
     let mut used = 0;
     let mut next = None;
     let mut active = false;
+    let mut wireless_timing = false;
     loop {
-        let deadline = pending.map_or_else(Instant::now, |(_, start): (u64, Instant)| {
-            start + Duration::from_millis(900)
-        });
+        let oldest = pending.front().copied();
+        let deadline = recovery
+            .as_ref()
+            .map(|wait| wait.start + RECOVERY_LIMIT)
+            .or_else(|| oldest.map(|(_, start)| draining.unwrap_or(start) + HEARTBEAT_TIMEOUT));
         let mut msg = tokio::select! {
             biased;
-            read=timeout_at(deadline,stream.socket.read(&mut reply[used..])), if pending.is_some()=>{
-                let n=read??;
+            _=sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some()=>{
+                if recovery.is_some() {
+                    *failure = Some(Observation::WirelessRecoveryFailed);
+                } else if let Some((_, start)) = oldest && wireless_timing {
+                    recovery = Some(Recovery::new(start));
+                    observe(Observation::Recovering);
+                    input.release_held(&mut stream, &mut discard, failure).await?;
+                    continue;
+                } else {
+                    *failure = Some(Observation::HeartbeatTimeout);
+                }
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            read=stream.socket.read(&mut reply[used..]), if !pending.is_empty()=>{
+                let n=read?;
                 if n==0{return Err(io::ErrorKind::UnexpectedEof.into())}
                 used+=n;
                 if used==reply.len(){
-                    let (seq,start)=pending.take().unwrap();
-                    if parse(&reply,stream.id,seq)!=Ok(Kind::Pong){return Err(io::ErrorKind::InvalidData.into())}
-                    observe(start.elapsed());
+                    let (seq,start)=pending.pop_front().unwrap();
+                    if pending.is_empty() { draining = None; }
+                    let tablet_gap = match parse(&reply,stream.id,seq) {
+                        Ok(Kind::Pong) => false,
+                        Ok(Kind::Resync) if wireless => true,
+                        _ => return Err(io::ErrorKind::InvalidData.into()),
+                    };
+                    let rtt = start.elapsed();
+                    observe(Observation::RoundTrip(rtt));
+                    if wireless_timing {
+                        last_ack = seq;
+                        if tablet_gap && recovery.is_none() {
+                            recovery = Some(Recovery::new(start));
+                            observe(Observation::Recovering);
+                            input.release_held(&mut stream, &mut discard, failure).await?;
+                        }
+                        if let Some(wait) = &mut recovery {
+                            wait.tablet_gap |= tablet_gap;
+                            if let Some(through) = wait.through {
+                                if seq > through && !tablet_gap && rtt < HEARTBEAT_TIMEOUT {
+                                    observe(Observation::Recovered { tablet_gap: wait.tablet_gap });
+                                    discard.queued = queue.len() + usize::from(next.is_some());
+                                    recovery = None;
+                                }
+                            } else {
+                                wait.through = Some(stream.seq);
+                                tick.reset_immediately();
+                            }
+                        }
+                    }
                     used=0;
                 }
                 continue;
             },
-            _=tick.tick(), if pending.is_none() && next.is_none()=>{
+            _=tick.tick(), if next.is_none() && (pending.is_empty() || (wireless_timing && pending.len()<MAX_PROBES))=>{
                 let start=Instant::now();
-                timeout(Duration::from_millis(300),stream.send(1,&[])).await??;
-                pending=Some((stream.seq,start));
+                if wireless_timing {
+                    send_report(&mut stream,WIRELESS_PING,&last_ack.to_be_bytes(),failure).await?;
+                } else {
+                    send_report(&mut stream,1,&[],failure).await?;
+                }
+                pending.push_back((stream.seq,start));
                 continue;
             },
-            _=std::future::ready(()), if next.is_some() && !(pending.is_some() && matches!(next,Some(Report::Activate(..) | Report::Check(_))))=>next.take(),
+            _=std::future::ready(()), if next.is_some() && (pending.is_empty() || !matches!(next,Some(Report::Activate(..) | Report::Check(_))))=>next.take(),
             item=queue.recv(), if next.is_none()=>item
         };
-        if pending.is_some() && matches!(msg, Some(Report::Activate(..) | Report::Check(_))) {
+        if !pending.is_empty() && matches!(msg, Some(Report::Activate(..) | Report::Check(_))) {
             next = msg;
             continue;
         }
         if let Some(Report::Check(ack)) = msg {
             if !ack.is_closed() {
                 let start = Instant::now();
-                timeout(Duration::from_millis(900), stream.ping()).await??;
-                observe(start.elapsed());
+                timeout(HEARTBEAT_TIMEOUT, stream.ping())
+                    .await
+                    .inspect_err(|_| *failure = Some(Observation::HeartbeatTimeout))??;
+                observe(Observation::RoundTrip(start.elapsed()));
                 let _ = ack.send(());
             }
             continue;
@@ -143,23 +337,40 @@ async fn pump(
             if ack.is_closed() {
                 continue;
             }
-            timeout(Duration::from_millis(300), stream.send(9, &[])).await??;
+            send_report(&mut stream, 9, &[], failure).await?;
             // The following pong also confirms Android has opened the devices.
             // Do not count device registration time as network latency.
-            timeout(Duration::from_millis(1200), stream.ping()).await??;
+            timeout(ACTIVATION_TIMEOUT, stream.ping())
+                .await
+                .inspect_err(|_| *failure = Some(Observation::ActivationTimeout))??;
             if ack.send(()).is_err() {
                 // Focus was lost during registration. Discard queued reports
                 // and never wake the device for a cancelled session.
-                timeout(Duration::from_millis(300), stream.send(8, &[])).await??;
+                send_report(&mut stream, 8, &[], failure).await?;
                 continue;
             }
             active = true;
+            if wireless {
+                wireless_timing = true;
+                tick = heartbeat_timer(WIRELESS_PERIOD);
+            }
             if wake {
-                timeout(Duration::from_millis(300), stream.send(7, &[])).await??;
+                send_report(&mut stream, 7, &[], failure).await?;
             }
             continue;
         }
+        // Exercise production timing without attaching UHID or even allowing
+        // input frames on the probe's unactivated channel.
+        #[cfg(test)]
+        if matches!(msg, Some(Report::ProbeWirelessTiming)) {
+            wireless_timing = true;
+            tick = heartbeat_timer(WIRELESS_PERIOD);
+            continue;
+        }
         if !active && !matches!(msg, None | Some(Report::Stop)) {
+            continue;
+        }
+        if wireless_timing && discard.skip(&msg, recovery.is_some()) {
             continue;
         }
         if let Some(Report::Mouse(ref mut data)) = msg {
@@ -176,21 +387,53 @@ async fn pump(
             }
         }
         let (kind, buf): (u8, &[u8]) = match &msg {
-            Some(Report::Mouse(b)) => (3, b),
-            Some(Report::Keyboard(b)) => (4, b),
+            Some(Report::Mouse(b)) => {
+                input.buttons = b[0] != 0;
+                (3, b)
+            }
+            Some(Report::Keyboard(b)) => {
+                input.keys = *b != [0; 8];
+                (4, b)
+            }
             Some(Report::Navigation(b)) => (6, b),
             Some(Report::Release) => {
                 active = false;
+                input = InputState::default();
+                if wireless {
+                    // Release has its own short drain budget. An overdue
+                    // active probe must not preempt an already queued Stop.
+                    if recovery.is_some() && !pending.is_empty() {
+                        draining = Some(Instant::now());
+                    }
+                    recovery = None;
+                    discard = Discard::default();
+                    last_ack = 0;
+                    wireless_timing = false;
+                    tick = heartbeat_timer(STANDARD_PERIOD);
+                }
                 (8, &[])
             }
             Some(Report::Stop) | None => (5, &[]),
             Some(Report::Activate(..) | Report::Check(_)) => unreachable!(),
+            #[cfg(test)]
+            Some(Report::ProbeWirelessTiming) => unreachable!(),
         };
-        timeout(Duration::from_millis(300), stream.send(kind, buf)).await??;
+        send_report(&mut stream, kind, buf, failure).await?;
         if kind == 5 {
             return Ok(());
         }
     }
+}
+
+async fn send_report(
+    stream: &mut Stream,
+    kind: u8,
+    buf: &[u8],
+    failure: &mut Option<Observation>,
+) -> io::Result<()> {
+    timeout(WRITE_TIMEOUT, stream.send(kind, buf))
+        .await
+        .inspect_err(|_| *failure = Some(Observation::WriteTimeout))?
 }
 
 fn merge_motion(a: &mut [u8; 7], b: &[u8; 7]) -> bool {

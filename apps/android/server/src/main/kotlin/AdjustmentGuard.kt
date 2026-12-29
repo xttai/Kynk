@@ -39,9 +39,11 @@ internal class AdjustmentGuard(
     @Volatile private var pending: Pending? = null
     private var lastVolume: Long? = null
     private var lastBrightness: Long? = null
+    private var brightnessDirection = 0
 
     @Synchronized fun cancel() {
         pending = null
+        brightnessDirection = 0
     }
 
     private fun sample(action: Int): Level? =
@@ -52,8 +54,12 @@ internal class AdjustmentGuard(
         val start = now()
         val previous = if (action <= 6) lastVolume else lastBrightness
         if (action <= 6) lastVolume = start else lastBrightness = start
-        val isolated = previous == null || start - previous >= BURST_MS
         synchronized(this) {
+            // F7 followed quickly by F8 starts a new brightness step. The
+            // previous direction's retry must not fire after the reversal.
+            val changed = action >= 7 && brightnessDirection != action
+            if (action >= 7) brightnessDirection = action
+            val isolated = changed || previous == null || start - previous >= BURST_MS
             val current = pending
             if (!isolated && current?.action == action) {
                 // Serialize with the optional retry. Never sample each repeat.
@@ -62,8 +68,12 @@ internal class AdjustmentGuard(
                 return
             }
             pending = null
+            if (!isolated) {
+                tap()
+                return
+            }
         }
-        val before = if (isolated) sample(action) else null
+        val before = sample(action)
         if (!tap() || before == null || !before.canMove(action)) return
 
         val ticket = Pending(action, start)

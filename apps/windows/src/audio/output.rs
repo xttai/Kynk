@@ -55,11 +55,11 @@ impl Pacing {
     // watchdog ticks. Count each delayed packet only once, even if we need
     // several short bridges before the real audio resumes.
     fn bridge_blocks(&self, queued: u32) -> u32 {
-        let low = if self.base == WIRELESS_START { 12 } else { 9 } * MS;
-        if queued < low {
-            // Cover the next mixer read and leave one block. At 10 ms
-            // padding a single block suffices, even if more data is late.
-            (15 * MS - queued).div_ceil(FRAMES)
+        if queued < 12 * MS {
+            // A 10 ms queue can disappear in one tick on USB, too. Keep
+            // two mixer periods on wireless to tolerate a late worker wake.
+            let fill = if self.base == WIRELESS_START { 20 } else { 15 };
+            (fill * MS - queued).div_ceil(FRAMES)
         } else {
             0
         }
@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(usb.base, 20 * MS);
         let mut queued = wifi.base - 10 * MS;
         assert_eq!(wifi.bridge_blocks(queued), 0);
-        assert_eq!(wifi.bridge_blocks(10 * MS), 1);
+        assert_eq!(wifi.bridge_blocks(10 * MS), 2);
         // Delaying a packet for 60 ms must not drain the output between
         // mixer ticks, even when the watchdog wakes 4 ms after each tick.
         for _ in 0..5 {
@@ -384,9 +384,9 @@ mod tests {
             queued -= 10 * MS;
             assert!(queued > 0);
             queued += wifi.bridge_blocks(queued) * FRAMES;
-            assert_eq!(queued, 15 * MS);
+            assert_eq!(queued, 20 * MS);
         }
-        assert_eq!(usb.bridge_blocks(10 * MS), 0);
+        assert_eq!(usb.bridge_blocks(10 * MS), 1);
         assert!(usb.bridge_blocks(5 * MS) > 0);
     }
 
@@ -434,14 +434,22 @@ mod tests {
         };
         let mut real = 0;
         let mut empty = 0;
+        let mut last_write = Instant::now();
         let receive = play(
             rx,
             &state,
             || state.status() != Phase::Stopping,
             |block| {
                 if output.started && unsafe { output.client.GetCurrentPadding().unwrap() } == 0 {
+                    eprintln!(
+                        "underrun before block {real}, real={}, last wake {:?}, inserted {}ms",
+                        block.is_some(),
+                        last_write.elapsed(),
+                        output.pacing.inserted / MS
+                    );
                     empty += 1;
                 }
+                last_write = Instant::now();
                 output.push(block).map_err(std::io::Error::other)?;
                 real += usize::from(block.is_some());
                 if real == total {

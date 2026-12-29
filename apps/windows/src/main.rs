@@ -293,6 +293,14 @@ fn main() {
         return;
     }
     rustinput_logging::init().expect("logging initialization failed");
+    // Most tasks wait for ADB or UI events. Keep a small pool even on
+    // many-core machines. Capture and WASAPI still use blocking workers.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("async runtime initialization failed");
+    tauri::async_runtime::set(runtime.handle().clone());
     tauri::Builder::default()
         .setup(move |app| {
             // Keep development data separate from installed builds.
@@ -320,7 +328,7 @@ fn main() {
                 .to_owned();
             app.manage(control::Control {
                 wifi_state: Default::default(),
-                switch: Default::default(),
+                switch: std::sync::Mutex::new(control::SwitchGate::load(&root)),
                 root: bin.clone(),
                 settings: root.clone(),
                 quitting: Default::default(),
@@ -350,6 +358,8 @@ fn main() {
             updates::download_update,
             updates::install_update,
             link::input_options,
+            control::input_history,
+            control::capture_log,
             startup::autostart,
             language,
             close_to_tray,

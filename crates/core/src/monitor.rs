@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::Notify,
+    sync::{Notify, watch},
     task::JoinSet,
     time::{sleep, timeout},
 };
@@ -30,8 +30,14 @@ pub struct Monitor {
     refresh: Arc<Notify>,
     suspended: Arc<std::sync::atomic::AtomicBool>,
     changed: Arc<Notify>,
+    selection: watch::Sender<()>,
 }
 impl Monitor {
+    // Each worker has its own cursor. Changes during an async setup or
+    // between checking the snapshot and awaiting will still wake it.
+    pub fn watch_selection(&self) -> watch::Receiver<()> {
+        self.selection.subscribe()
+    }
     pub fn snapshot(&self) -> Snapshot {
         self.state.lock().unwrap().clone()
     }
@@ -61,7 +67,10 @@ impl Monitor {
         {
             return Err("设备状态已变化，请重新选择".into());
         }
-        s.selected = key;
+        if s.selected != key {
+            s.selected = key;
+            self.selection.send_replace(());
+        }
         Ok(())
     }
     async fn refresh_drivers(&self) {
@@ -81,6 +90,7 @@ impl Monitor {
         self.suspended
             .store(value, std::sync::atomic::Ordering::Release);
         self.changed.notify_one();
+        self.selection.send_replace(());
     }
     pub async fn run(self, root: PathBuf, settings: PathBuf) {
         loop {
@@ -91,6 +101,7 @@ impl Monitor {
                     disconnected: state.disconnected,
                     ..Default::default()
                 };
+                self.selection.send_replace(());
             } else {
                 tokio::select! {
                     _=self.changed.notified()=>continue,
@@ -119,7 +130,9 @@ impl Monitor {
                 state.mode = "error";
                 state.error = Some(error.to_string());
                 state.devices.clear();
-                state.selected = None;
+                if state.selected.take().is_some() {
+                    self.selection.send_replace(());
+                }
                 state.version = None;
                 state.last_change = None;
                 5
@@ -144,11 +157,13 @@ impl Monitor {
             s.last_change = Some(format!("新增 {added} · 断开 {removed}"));
             tracing::info!(added, removed, "ADB endpoints changed");
         }
-        if !devices
-            .iter()
-            .any(|d| d.status == Status::Online && Some(d.key()) == s.selected)
+        if s.selected.is_some()
+            && !devices
+                .iter()
+                .any(|d| d.status == Status::Online && Some(d.key()) == s.selected)
         {
             s.selected = None;
+            self.selection.send_replace(());
         }
         if s.mode != mode {
             tracing::info!(mode, count = devices.len(), "ADB monitor ready");
@@ -226,10 +241,17 @@ fn stale_selection_is_rejected() {
 #[test]
 fn selection_is_invalidated_when_a_transport_disappears() {
     let monitor = Monitor::default();
+    let mut link = monitor.watch_selection();
+    let mut restore = monitor.watch_selection();
     let devices = adb::parse_list("fixture device transport_id:1\n").unwrap();
     let key = devices[0].key();
     monitor.replace(devices, "tracking");
     monitor.select(Some(key.clone())).unwrap();
+    assert!(link.has_changed().unwrap() && restore.has_changed().unwrap());
+    link.mark_unchanged();
+    monitor.select(Some(key.clone())).unwrap();
+    assert!(!link.has_changed().unwrap());
+    restore.mark_unchanged();
     assert!(monitor.is_selected(&key));
     monitor.replace(
         adb::parse_list("fixture device transport_id:2\n").unwrap(),
@@ -237,4 +259,8 @@ fn selection_is_invalidated_when_a_transport_disappears() {
     );
     assert!(!monitor.is_selected(&key));
     assert!(monitor.snapshot().selected.is_none());
+    assert!(link.has_changed().unwrap() && restore.has_changed().unwrap());
+    link.mark_unchanged();
+    monitor.suspend(true);
+    assert!(link.has_changed().unwrap());
 }

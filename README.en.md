@@ -1,8 +1,8 @@
-# Kynk 0.4.0
+# Kynk 0.4.1
 
 Control Android from a Windows PC or another Android device. [Stream audio](#audio-forwarding) between Windows and Android in either direction.
 
-[**Windows 11 x64 installer**](https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-windows-x64-setup.exe) · [**Android 11+ APK**](https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-android.apk) · [Release notes and checksums](https://github.com/xttai/Kynk/releases/tag/v0.4.0) · [简体中文](README.zh-CN.md)
+[**Windows 11 x64 installer**](https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-windows-x64-setup.exe) · [**Android 11+ APK**](https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-android.apk) · [Release notes and checksums](https://github.com/xttai/Kynk/releases/tag/v0.4.1) · [简体中文](README.zh-CN.md)
 
 Connect over USB or Wi-Fi. Press **Ctrl + Alt + S** to switch your keyboard and mouse between Windows and Android. Keep the Android screen in view. The Windows app sends input without streaming video.
 
@@ -52,6 +52,12 @@ Get-FileHash .\Kynk-*-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Update from GitHub
+
+**Android**　If you use the 0.4.0 release, download the new APK from [GitHub Releases](https://github.com/xttai/Kynk/releases/latest) and install it over the existing app. Debug and release builds use different signing certificates and cannot replace each other.
+
+Starting with 0.4.1, open **Settings → About → Check**. Finish connecting, stop control and audio forwarding, then tap **Download**. Kynk verifies the file size, SHA-256, package name, version and signing certificate. Tap **Install** and confirm in Android. If asked, allow installs from Kynk, return to the app and tap **Install** again.
+
+**Windows**
 
 Open **About → Check for updates** to look for a newer stable release. Kynk checks only when asked. **Release notes** opens the [GitHub release page](https://github.com/xttai/Kynk/releases/latest).
 

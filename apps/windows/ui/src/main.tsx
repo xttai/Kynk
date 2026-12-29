@@ -6,13 +6,14 @@ import {Updates,useUpdates} from './Updates'
 import {useEffect, useLayoutEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {invoke} from './platform'
-import {links,states,type Device,type Snapshot} from './Devices'
-import {Sidebar,Mark,Icon,nav,type Page,keyOf,label,eligible} from './Shell'
+import {links,states,keyOf,label,eligible,type Device,type Snapshot} from './Devices'
+import {Sidebar,Mark,Icon,nav,type Page} from './Shell'
 import './theme.css'
 import './shortcuts.css'
 import './motion.css'
 import './modules.css'
 import {ModuleArt} from './ModuleArt'
+import {InputHistory} from './InputHistory'
 import type {CSSProperties} from 'react'
 
 const groups=['常规','控制','快捷键','外观']
@@ -42,7 +43,7 @@ type RuntimeStatus={
   audio:AudioPhase
   audio_to_android:boolean
   audio_mute_warning:boolean
-  control:[boolean,string|null,[string,number]|null,string|null,string|null]
+  control:[boolean,string|null,[string,number]|null,string|null,string|null,number|null]
   copy:number
   restore:[string,string,string]
   input:InputState
@@ -109,6 +110,9 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   const switchOff=bindings?.[0].global_enabled===false
   const [wifiState,setWifiState]=useState<string|null>(null)
   const [lastRequest,setLastRequest]=useState<string|null>(null)
+  const [lastSession,setLastSession]=useState<number|null>(null)
+  const [logging,setLogging]=useState<boolean>()
+  const [savingLog,setSavingLog]=useState(false)
   const [rtt,setRtt]=useState<[string,number]|null>(null)
   const [busy,setBusy]=useState(false)
   const [reconnect,setReconnect]=useState<boolean>()
@@ -194,6 +198,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
     await action(()=>invoke('start_control',{key:keyOf(target)}))
   }
   useEffect(()=>{
+    void action(async()=>setLogging(await invoke<boolean>('capture_log',{change:null})))
     void action(async()=>{
       setBindings(await invoke<KeyState>('shortcuts',{change:null}))
       setVersion(await invoke<number>('protocol_version'))
@@ -208,7 +213,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
       if(!live||document.hidden||pending)return
       pending=true
       try{
-        const {adb,control:[running,notice,latency,power,source],audio,audio_to_android,audio_mute_warning,copy,restore,input}=await invoke<RuntimeStatus>('runtime_status')
+        const {adb,control:[running,notice,latency,power,source,session],audio,audio_to_android,audio_mute_warning,copy,restore,input}=await invoke<RuntimeStatus>('runtime_status')
         if(live){
           setInput(reuse(input));setRestore(reuse(restore));setCopy(copy)
           setAudio(audio)
@@ -216,7 +221,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
           setMuteWarning(!!audio_mute_warning)
           if(audio==='playing'||audio==='starting'||audio==='stopping')setToAndroid(!!audio_to_android)
           setData(reuse<Snapshot|undefined>(adb));setBusy(running);setRtt(reuse(latency))
-          setWifiState(power);setLastRequest(source);if(notice)setError(notice)
+          setWifiState(power);setLastRequest(source);setLastSession(session??null);if(notice)setError(notice)
         }
       }
       catch(e){if(live)setError(String(e))}
@@ -249,7 +254,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
   }
   const stop=()=>void action(()=>invoke('stop_control'))
   return <main>
-    <Sidebar page={page} select={index=>{setError('');setSelectingAudioSource(false);setPage(index)}} data={data} playing={audio==='playing'} controlling={busy}/>
+    <Sidebar page={page} select={index=>{setError('');setSelectingAudioSource(false);setPage(index)}} data={data} playing={audio==='playing'} controlling={busy} logging={logging===true}/>
     <article><div key={page} className="page">
       <header><h1>{t(nav[page][0])}</h1>{(page==='devices'||page==='wireless')&&<button disabled={busy||switching||(paused&&page!=='wireless')} onClick={page==='wireless'?()=>setPage('devices'):refresh} title={page==='wireless'?t("查看设备"):t("重新检测 ADB")}>{page==='wireless'?<>{t("查看设备")}</>:<><span key={refreshId} className={refreshId?"spin-once":""}><Icon name="refresh"/></span>{t("刷新")}</>}</button>}</header>
       {(error||data?.error)&&<div role="alert">{t(error||data?.error)}</div>}
@@ -303,6 +308,7 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
         </details>
         <p className="note"><Icon name="help"/>{t("启动后请保持控制窗口在前台，切换窗口会自动释放。")}</p>
       </>}
+      {page==='history'&&logging&&<InputHistory last={lastSession}/>}
       {page==='devices'&&<>
         <section className="adb-service"><div className="row"><Icon name="usb"/><div>{t("ADB 服务")} <small>{busy||copy||audioBusy?t('请先停止控制、音频转发和双向复制粘贴'):paused?t('检测与自动重连已暂停，重启软件后恢复。'):t('停止会断开使用内置 ADB 的调试会话，并暂停自动重连。')}</small>
           {adbMessage&&<small role="status">{t(adbMessage)}</small>}
@@ -444,6 +450,17 @@ function App({mode,english,changeLanguage}:{mode:Language,english:boolean,change
           </section></>}
           <h3>{t("剪贴板")}</h3><section>{copySwitch}</section>
           <p className="note"><Icon name="help"/>{t("按")}  {bindings?display(bindings[0].device):t('切换快捷键')} {t(" 返回电脑。失去焦点会立即停止输入，音频转发和复制粘贴保持原状态。")}</p>
+          <h3>{t('诊断')}</h3>
+          <section><label className="row"><Icon name="history"/><div>{t('捕获日志')}
+            <small>{t('开启后显示「控制日志」并记录返回原因和延迟。关闭后停止记录并隐藏页面，已有记录保留在本机。')}</small></div>
+            <input type="checkbox" role="switch" aria-label={t('捕获日志')} checked={logging??false}
+              disabled={busy||savingLog||logging===undefined}
+              onChange={e=>{
+                const change=e.target.checked
+                setSavingLog(true)
+                void action(async()=>setLogging(await invoke<boolean>('capture_log',{change}))).finally(()=>setSavingLog(false))
+              }}/>
+          </label></section>
         </>}
         <div hidden={group!=='快捷键'}>{bindings&&<Shortcuts state={bindings} onSaved={setBindings} busy={busy}/>}</div>
         {group==='外观'&&<Appearance {...theme}/>}

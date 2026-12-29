@@ -2,7 +2,6 @@ package dev.rustinput.controller
 
 import java.io.Closeable
 import java.io.DataInputStream
-import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -30,7 +29,7 @@ internal class PcStream : Closeable {
             listener.close()
             socket.tcpNoDelay = true
             socket.soTimeout = 4000
-            val input = DataInputStream(socket.getInputStream())
+            val input = DataInputStream(socket.getInputStream().buffered(4096 + 2))
             val proof = ByteArray(32)
             input.readFully(proof)
             require(proof.contentEquals(client.toByteArray()))
@@ -62,18 +61,7 @@ internal fun readPcAudio(input: DataInputStream, output: OutputStream, player: A
             input.readFully(scratch, 0, size)
             block.clear()
             block.put(scratch, 0, size).flip()
-            // AudioTrack's non-blocking write may consume only part of a burst.
-            // This socket has its own IO worker, so we can wait for playback space
-            // without stalling touch or video. Never acknowledge a dropped tail.
-            player.play(block)
-            if (block.hasRemaining()) {
-                val start = System.nanoTime()
-                while (block.hasRemaining()) {
-                    if (System.nanoTime() - start >= 250_000_000L) throw IOException("Audio output stalled")
-                    Thread.sleep(2)
-                    player.play(block)
-                }
-            }
+            player.playFully(block)
         }
         output.write(1) // Also acknowledge idle heartbeats when the PC mixer sleeps.
     }

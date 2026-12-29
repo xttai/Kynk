@@ -156,13 +156,14 @@ pub async fn run(app: AppHandle) {
     let monitor = app.state::<Monitor>();
     let mut failures = 0;
     let mut seen = None;
+    let mut selection = monitor.watch_selection();
     loop {
         let snapshot = monitor.snapshot();
         let selected = snapshot
             .selected
             .as_ref()
             .and_then(|key| snapshot.devices.iter().find(|d| d.key() == *key));
-        let mut wait = 1;
+        let mut retry = None;
         let status = if monitor.suspended() {
             seen = None;
             "ADB 已暂停".into()
@@ -200,10 +201,12 @@ pub async fn run(app: AppHandle) {
             match attempt(&app, &last).await {
                 Ok(()) => {
                     failures = 0;
+                    retry = Some(1);
                     "正在确认连接".into()
                 }
                 Err(e) => {
-                    wait = delay(failures);
+                    let wait = delay(failures);
+                    retry = Some(wait);
                     failures = failures.saturating_add(1);
                     format!("{e}，{wait} 秒后重试")
                 }
@@ -214,7 +217,8 @@ pub async fn run(app: AppHandle) {
         *state.status.lock().unwrap() = status;
         tokio::select! {
             _=state.wake.notified()=>{failures=0;seen=None;},
-            _=tokio::time::sleep(Duration::from_secs(wait))=>{}
+            _=selection.changed()=>{},
+            _=tokio::time::sleep(Duration::from_secs(retry.unwrap_or_default())),if retry.is_some()=>{}
         }
     }
 }

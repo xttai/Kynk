@@ -6,6 +6,8 @@ import android.content.*
 import android.os.Build
 import android.os.IBinder
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.net.SocketTimeoutException
 
 // A single playback session requested on either device. Never listen at boot.
@@ -16,11 +18,18 @@ class PcAudioService : Service() {
         private const val START_FROM_PC = "dev.rustinput.controller.START_PC_AUDIO"
         private const val STOP = "dev.rustinput.controller.STOP_AUDIO"
         private const val ID = 40
-        var phase = "off"
-            private set
+        private val state = MutableStateFlow("off")
+        val phases = state.asStateFlow()
+        var phase: String
+            get() = state.value
+            private set(value) { state.value = value }
+        val active get() = when (phase) {
+            "starting", "connecting", "waiting", "playing" -> true
+            else -> false
+        }
 
         fun start(context: Context, english: Boolean) {
-            if (phase in setOf("starting", "connecting", "waiting", "playing")) return
+            if (active) return
             phase = "starting"
             try {
                 context.startForegroundService(Intent(context, PcAudioService::class.java).putExtra("english", english))

@@ -2,12 +2,16 @@
 use crate::{Pressed, foreground::Key, hid::Pointer};
 use std::{
     ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::*,
     UI::{Input::*, WindowsAndMessaging::*},
 };
+
+mod motion;
+use motion::{MOTION_INTERVAL, MotionTimer};
 
 struct Guard {
     window: HWND,
@@ -129,14 +133,23 @@ impl Drop for ControlStrip {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum CaptureEnd {
+    Inactive,
+    FocusLost,
+    Idle,
+    Shortcut,
+}
+
 pub fn capture(
     strip: &mut ControlStrip,
     switch: (u32, u16),
     navigation: NavigationKeys,
     idle_limit: Option<Duration>,
+    recovering: &AtomicBool,
     mut active: impl FnMut() -> bool,
     mut send: impl FnMut(Event) -> bool,
-) -> Result<(), &'static str> {
+) -> Result<CaptureEnd, &'static str> {
     // SAFETY: all Win32 resources are local to this thread. Only read WM_INPUT
     // handles returned by its own message queue, before DefWindowProc cleanup.
     unsafe {
@@ -155,7 +168,7 @@ pub fn capture(
         };
         // Showing the strip can already have changed focus before cancellation.
         if !active() {
-            return Ok(());
+            return Ok(CaptureEnd::Inactive);
         }
         let mut rect = RECT::default();
         GetWindowRect(hwnd, &mut rect);
@@ -172,14 +185,14 @@ pub fn capture(
                 break;
             }
             if !active() {
-                return Ok(());
+                return Ok(CaptureEnd::Inactive);
             }
             if Instant::now() >= deadline || (!foreground.is_null() && foreground != previous) {
                 return Err("控制窗口未取得焦点，请重新开始控制");
             }
             if PeekMessageW(&mut pending, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if pending.message == WM_QUIT {
-                    return Ok(());
+                    return Ok(CaptureEnd::Inactive);
                 }
                 DispatchMessageW(&pending);
             } else {
@@ -211,10 +224,14 @@ pub fn capture(
         let mut pointer = Pointer::default();
         let mut middle_held = false;
         let mut keys = KeyboardState::new(switch, navigation);
-        if !active() || GetForegroundWindow() != hwnd || !send(Event::Entered) {
-            return Ok(());
+        if GetForegroundWindow() != hwnd {
+            return Ok(CaptureEnd::FocusLost);
+        }
+        if !active() || !send(Event::Entered) {
+            return Ok(CaptureEnd::Inactive);
         }
         strip.entered = true;
+        let mut motion_timer = MotionTimer::new();
         let mut last = Instant::now();
         let mut idle = IdleTimer {
             limit: idle_limit,
@@ -229,26 +246,38 @@ pub fn capture(
             }
             Ok(())
         };
-        while active() && GetForegroundWindow() == hwnd {
-            MsgWaitForMultipleObjects(
-                0,
-                null(),
-                0,
-                if pointer.pending() {
-                    1
-                } else {
-                    keys.wait_ms(Instant::now())
-                },
-                QS_ALLINPUT,
-            );
+        let mut paused = false;
+        while active() {
+            let waiting = recovering.load(Ordering::Acquire);
+            if waiting != paused {
+                paused = waiting;
+                crate::overlay::set_recovering(hwnd, paused);
+            }
+            if GetForegroundWindow() != hwnd {
+                return Ok(CaptureEnd::FocusLost);
+            }
+            if pointer.pending() {
+                motion_timer.wait_until(last + MOTION_INTERVAL);
+            } else {
+                MsgWaitForMultipleObjectsEx(
+                    0,
+                    null(),
+                    keys.wait_ms(Instant::now()),
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+            }
             let mut drained = false;
             for _ in 0..128 {
                 if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) == 0 {
                     drained = true;
                     break;
                 }
-                if msg.message == WM_QUIT || GetForegroundWindow() != hwnd {
-                    return Ok(());
+                if msg.message == WM_QUIT {
+                    return Ok(CaptureEnd::Inactive);
+                }
+                if GetForegroundWindow() != hwnd {
+                    return Ok(CaptureEnd::FocusLost);
                 }
                 if msg.message == WM_INPUT && msg.wParam == 0 && msg.hwnd == hwnd {
                     let mut raw = RAWINPUT::default();
@@ -306,7 +335,7 @@ pub fn capture(
                         let failure = match event {
                             Event::Return => {
                                 send(event);
-                                return Ok(());
+                                return Ok(CaptureEnd::Shortcut);
                             }
                             Event::Navigation(_) => "安卓快捷键发送失败",
                             _ => "连接中断，控制已释放",
@@ -322,14 +351,20 @@ pub fn capture(
                     DispatchMessageW(&msg);
                 }
             }
-            if last.elapsed() >= Duration::from_millis(1) {
+            if pointer.pending() && last.elapsed() >= MOTION_INTERVAL {
                 flush(&mut pointer, &mut send)?;
                 last = Instant::now();
             }
             // Drain releases first. Never replay a backlog of adjustment steps.
+            if paused {
+                keys.adjustment = None;
+            }
             if drained && let Some(event) = keys.tick(Instant::now()) {
-                if GetForegroundWindow() != hwnd || !active() {
-                    return Ok(());
+                if GetForegroundWindow() != hwnd {
+                    return Ok(CaptureEnd::FocusLost);
+                }
+                if !active() {
+                    return Ok(CaptureEnd::Inactive);
                 }
                 if !send(event) {
                     return Err("安卓快捷键发送失败");
@@ -340,11 +375,11 @@ pub fn capture(
             if idle.expired(Instant::now(), || {
                 middle_held || pointer.dragging() || keyboard.any_held()
             }) {
-                return Ok(());
+                return Ok(CaptureEnd::Idle);
             }
         }
     }
-    Ok(())
+    Ok(CaptureEnd::Inactive)
 }
 
 #[test]

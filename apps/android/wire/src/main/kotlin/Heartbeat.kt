@@ -6,6 +6,8 @@ object Heartbeat {
     const val VERSION = 1
     const val PING = 1
     const val PONG = 2
+    const val WIRELESS_PING = 10
+    const val RESYNC = 11
     private const val MAGIC = 0x52494e50
     private val crcTable = IntArray(256) { byte ->
         var value = byte
@@ -33,7 +35,7 @@ object Heartbeat {
     }
 
     fun encode(kind: Int, session: Long, seq: Long): ByteArray {
-        require(kind == PING || kind == PONG)
+        require(kind == PING || kind == PONG || kind == RESYNC)
         return header(kind,session,seq,byteArrayOf())
     }
 

@@ -81,8 +81,10 @@ object Server {
                 }
                 // Dedicated input mode. A mixed old/new pair must fail before
                 // the old server sees the 'R' prefix that used to create HID.
-                require(first == 'I'.code && input.readUnsignedByte() == 1)
-                serveInput(input, socket.outputStream, session, deadline, ::HidDevices)
+                require(first == 'I'.code)
+                val mode = input.readUnsignedByte()
+                require(mode == 1 || mode == 2)
+                serveInput(input, socket.outputStream, session, deadline, wireless = mode == 2, attach = ::HidDevices)
             }
         }
     }

@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
-import {version} from '../package.json'
+import {appVersion as version} from './Shell'
 import {useText} from './i18n'
 
 type Available={version:string,size:number}

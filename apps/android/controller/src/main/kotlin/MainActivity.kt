@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var web: WebView
     private lateinit var controller: Controller
+    private lateinit var updates: AndroidUpdates
     private var resumed = false
     private var mirror: MirrorPane? = null
     private var previousBarBehavior = 0
@@ -28,11 +29,16 @@ class MainActivity : Activity() {
     private var rendererGone = false
     private var exiting = false
     private var english = false
+    private var audioEvents: Job? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         controller = Controller(this, ::showMirror, ::dismissMirror)
+        updates = AndroidUpdates(this) {
+            resumed && hasWindowFocus() && !exiting && !controller.busy && !PcAudioService.active
+        }
+        scope.launch(Dispatchers.IO) { updates.cleanup() }
         web = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
@@ -93,6 +99,8 @@ class MainActivity : Activity() {
                         "open_app_settings" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.fromParts("package", packageName, null)))
                         "open_project" -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xttai/Kynk")))
+                        "open_releases" -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xttai/Kynk/releases/latest")))
+                        "check_update", "download_update", "install_update" -> updates.command(name)
                         else -> controller.command(name, args)
                     }
                 } catch (e: Exception) {
@@ -184,11 +192,20 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         if (!rendererGone && mirror == null) web.onResume()
+        audioEvents = scope.launch {
+            PcAudioService.phases.collect {
+                if (mirror == null && !rendererGone) {
+                    web.evaluateJavascript("window.dispatchEvent(new Event('kynk-status'))", null)
+                }
+            }
+        }
         controller.focus(hasWindowFocus())
     }
 
     override fun onPause() {
         resumed = false
+        audioEvents?.cancel()
+        audioEvents = null
         mirror?.cancelTouches()
         controller.focus(false)
         if (!rendererGone) web.onPause()

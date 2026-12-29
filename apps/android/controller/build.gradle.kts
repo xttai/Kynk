@@ -11,14 +11,18 @@ android {
         minSdk = 30
         targetSdk = 34
         // Keep upgrades from the previous desktop-numbered debug build installable.
-        versionCode = 22
-        versionName = "0.4.0"
+        versionCode = 24
+        versionName = "0.4.1"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets["main"].assets.directories.add("build/generated/controller")
+    // Keep one universal APK. Compress the bytecode and all ABI slices, so
+    // only the device's own Conscrypt library needs to be extracted at install.
+    packaging.dex.useLegacyPackaging = true
+    packaging.jniLibs.useLegacyPackaging = true
     packaging.resources.excludes += setOf("META-INF/versions/*/OSGI-INF/MANIFEST.MF", "META-INF/*.SF")
     packaging.resources.merges += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
 }
@@ -46,6 +50,8 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    // FileProvider uses the same Core already packaged with Kadb.
+    implementation("androidx.core:core:1.7.0") { isTransitive = false }
     implementation("com.flyfishxu:kadb:2.1.5") {
         exclude(group = "org.lsposed.hiddenapibypass")
     }

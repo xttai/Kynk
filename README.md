@@ -5,17 +5,17 @@
   <p>Windows 键鼠共享 · 双向音频转发 · 安卓设备间实时触控</p>
   <p>Control Android from Windows or another Android device. Stream audio in either direction.</p>
   <p>
-    <a href="https://github.com/xttai/Kynk/releases/tag/v0.4.0"><img alt="Kynk v0.4.0" src="https://img.shields.io/badge/release-v0.4.0-e87518?style=flat-square"></a>
+    <a href="https://github.com/xttai/Kynk/releases/tag/v0.4.1"><img alt="Kynk v0.4.1" src="https://img.shields.io/badge/release-v0.4.1-e87518?style=flat-square"></a>
     <img alt="USB and Wi-Fi" src="https://img.shields.io/badge/ADB-USB%20%2F%20Wi--Fi-414141?style=flat-square">
     <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-16835d?style=flat-square"></a>
   </p>
   <p>
-    <a href="https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-windows-x64-setup.exe"><img alt="下载 Windows 11 x64 安装包" src="https://img.shields.io/badge/Windows%2011%20x64-Download%20EXE-0969da?style=for-the-badge"></a>
-    <a href="https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-android.apk"><img alt="下载 Android 11 及以上版本 APK" src="https://img.shields.io/badge/Android%2011%2B-Download%20APK-16835d?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
+    <a href="https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-windows-x64-setup.exe"><img alt="下载 Windows 11 x64 安装包" src="https://img.shields.io/badge/Windows%2011%20x64-Download%20EXE-0969da?style=for-the-badge"></a>
+    <a href="https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-android.apk"><img alt="下载 Android 11 及以上版本 APK" src="https://img.shields.io/badge/Android%2011%2B-Download%20APK-16835d?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
   </p>
   <p>
     <a href="README.zh-CN.md">中文指南</a> · <a href="README.en.md">English</a> ·
-    <a href="https://github.com/xttai/Kynk/releases/tag/v0.4.0">更新日志与校验文件</a> ·
+    <a href="https://github.com/xttai/Kynk/releases/tag/v0.4.1">更新日志与校验文件</a> ·
     <a href="https://github.com/xttai/Kynk/issues">反馈问题</a>
   </p>
 </div>
@@ -113,7 +113,9 @@
 确认安卓端已安装配套 APK 并允许后台运行。若系统仍限制启动，在安卓「音频」页点「手动开启接收」，两分钟内在电脑重试。
 
 **怎样升级？**<br>
-Windows 版可在「关于 → 检查更新」获取正式版。手动升级时请先从托盘退出旧版，使用完整安装包。Windows 安装包未签名，可在[发布页][release]核对 SHA-256。安卓正式版与开发调试版的签名不同，不能直接互相覆盖。
+**Windows** 可在「关于 → 检查更新」获取正式版。手动升级时请先从托盘退出旧版，使用完整安装包。Windows 安装包未签名，可在[发布页][release]核对 SHA-256。
+
+**安卓** 从 0.4.0 正式版升级时，请下载并安装[新版 APK][apk]。从 0.4.1 起，可在「设置 → 关于 → 检查更新」获取后续正式版。正式版与调试版的签名不同，不能直接互相覆盖。
 
 </details>
 
@@ -125,6 +127,6 @@ Windows 版可在「关于 → 检查更新」获取正式版。手动升级时�
 
 如果 Kynk 帮你少切换了一次设备，欢迎点个 ⭐ Star。也欢迎在 [Issues](https://github.com/xttai/Kynk/issues) 分享你希望支持的设备和使用场景。
 
-[win]: https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-windows-x64-setup.exe
-[apk]: https://github.com/xttai/Kynk/releases/download/v0.4.0/Kynk-0.4.0-android.apk
-[release]: https://github.com/xttai/Kynk/releases/tag/v0.4.0
+[win]: https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-windows-x64-setup.exe
+[apk]: https://github.com/xttai/Kynk/releases/download/v0.4.1/Kynk-0.4.1-android.apk
+[release]: https://github.com/xttai/Kynk/releases/tag/v0.4.1

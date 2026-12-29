@@ -38,7 +38,10 @@ internal class Controller(
     private var focused = false
     val controlling get() = active != null
 
-    init {
+    val busy get() = controlling || connecting || pairing?.isActive == true || exiting
+
+    // Listening to PC audio and opening the dashboard don't need ADB keys.
+    private val identity by lazy {
         KadbCert.configure(OkioFilePrivateKeyStore(context.noBackupFilesDir.resolve("host.pem").toOkioPath()))
     }
 
@@ -170,6 +173,7 @@ internal class Controller(
     }
 
     private suspend fun connectOne(address: String, isUsb: Boolean, expected: LastDevice?) {
+        identity
         targets[address]?.let { current ->
             if (current.checkOnline()) {
                 if (expected != null && !expected.accepts(current)) throw DeviceMismatch()
@@ -278,6 +282,7 @@ internal class Controller(
                 "disconnect" -> targets[address]?.let(::forget)
                 "connect" -> addTarget(address, false)
                 "pair" -> {
+                    identity
                     val endpoint = Endpoint.parse(address)
                     val code = args.getString("code")
                     require(code.matches(Regex("[0-9]{6}")))

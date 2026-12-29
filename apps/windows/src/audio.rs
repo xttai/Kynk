@@ -258,6 +258,7 @@ async fn play(
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut block = [0; BLOCK_BYTES];
+    let mut playing = false;
     while enabled() {
         {
             // Keep the same read future across watchdog ticks: read_exact
@@ -280,7 +281,7 @@ async fn play(
                 if !enabled() {
                     return Ok(());
                 }
-                if state.status() == Phase::Playing {
+                if playing {
                     write(None)?;
                 }
             }
@@ -289,7 +290,10 @@ async fn play(
             break;
         }
         write(Some(&block))?;
-        state.playing();
+        if !playing {
+            state.playing();
+            playing = true;
+        }
     }
     Ok(())
 }

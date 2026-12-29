@@ -343,6 +343,17 @@ mod tests {
     }
 
     #[test]
+    fn local_beta_can_upgrade_to_the_corresponding_stable_release() {
+        let mut stable = fixture();
+        stable.tag_name = "v0.4.1".into();
+        for asset in &mut stable.assets {
+            asset.name = asset.name.replace("0.3.10", "0.4.1");
+        }
+        assert!(candidate("0.4.1-beta", stable).unwrap().is_some());
+        assert!(candidate("0.4.1-beta", fixture()).unwrap().is_none());
+    }
+
+    #[test]
     fn require_matching_setup_and_checksum_with_bounded_sizes() {
         let mut r = fixture();
         r.assets.pop();

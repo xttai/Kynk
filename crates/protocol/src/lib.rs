@@ -1,6 +1,8 @@
 //! Management channel bootstrap. USB input stream v1.
 pub const MAJOR: u8 = 1;
 pub const HEADER: usize = 32;
+// Dedicated wireless input mode (I,2). Payload is the last received reply sequence.
+pub const WIRELESS_PING: u8 = 10;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -17,6 +19,7 @@ pub enum Error {
 pub enum Kind {
     Ping = 1,
     Pong = 2,
+    Resync = 11,
 }
 
 pub fn heartbeat(kind: Kind, session: u64, seq: u64) -> Result<[u8; HEADER], Error> {
@@ -26,7 +29,7 @@ pub fn heartbeat(kind: Kind, session: u64, seq: u64) -> Result<[u8; HEADER], Err
 pub fn header(kind: u8, session: u64, seq: u64, data: &[u8]) -> Result<[u8; HEADER], Error> {
     if !matches!(
         (kind, data.len()),
-        (1 | 2 | 5 | 7 | 8 | 9, 0) | (3, 7) | (4, 8) | (6, 1)
+        (1 | 2 | 5 | 7 | 8 | 9 | 11, 0) | (3, 7) | (4 | WIRELESS_PING, 8) | (6, 1)
     ) {
         return Err(Error::Length);
     }
@@ -71,6 +74,7 @@ pub fn parse(bytes: &[u8], session: u64, seq: u64) -> Result<Kind, Error> {
     match bytes[6] {
         1 => Ok(Kind::Ping),
         2 => Ok(Kind::Pong),
+        11 => Ok(Kind::Resync),
         _ => Err(Error::Kind),
     }
 }

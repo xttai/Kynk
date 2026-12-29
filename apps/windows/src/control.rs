@@ -2,7 +2,7 @@ use rustinput_config::{Chord, Shortcuts};
 use rustinput_connection::usb::Report;
 use rustinput_core::monitor::Monitor;
 use rustinput_device::{Status, Transport};
-use rustinput_input::capture::{ControlStrip, Event, capture};
+use rustinput_input::capture::{CaptureEnd, ControlStrip, Event, capture};
 use std::{
     path::PathBuf,
     sync::{
@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+mod history;
+use history::{History, SessionSummary};
 
 #[derive(Clone, Copy)]
 enum Trigger {
@@ -25,9 +27,17 @@ pub struct SwitchGate {
     running: bool,
     returned: Option<Instant>,
     last_request: Option<&'static str>,
+    history: Option<History>,
 }
 
 impl SwitchGate {
+    pub fn load(root: &std::path::Path) -> Self {
+        Self {
+            history: History::open(root),
+            ..Self::default()
+        }
+    }
+
     fn start(&mut self, trigger: Trigger, cancel: &AtomicBool) -> bool {
         // A queued hotkey may arrive after the hook, focus loss or Stop
         // already ended the same session. Use the time the key was pressed.
@@ -91,6 +101,53 @@ impl Control {
     pub fn notice(&self, e: String) {
         *self.message.lock().unwrap() = Some(e);
     }
+
+    async fn record(&self, entry: SessionSummary) -> bool {
+        let history = {
+            let mut gate = self.switch.lock().unwrap();
+            let Some(log) = gate.history.as_mut() else {
+                return true;
+            };
+            log.push(entry);
+            log.clone()
+        };
+        // Capture has already returned to the PC. Serialize off the input
+        // and async worker threads before allowing another session to start.
+        let root = self.settings.clone();
+        matches!(
+            tauri::async_runtime::spawn_blocking(move || history.save(&root)).await,
+            Ok(Ok(()))
+        )
+    }
+}
+
+#[tauri::command]
+pub fn capture_log(
+    control: tauri::State<Control>,
+    change: Option<bool>,
+) -> Result<bool, &'static str> {
+    let mut gate = control.switch.lock().unwrap();
+    if let Some(enabled) = change
+        && enabled != gate.history.is_some()
+    {
+        if gate.running {
+            return Err("请先返回电脑");
+        }
+        gate.history =
+            History::set_enabled(&control.settings, enabled).map_err(|_| "无法保存日志开关")?;
+    }
+    Ok(gate.history.is_some())
+}
+
+#[tauri::command]
+pub fn input_history(control: tauri::State<Control>) -> History {
+    control
+        .switch
+        .lock()
+        .unwrap()
+        .history
+        .clone()
+        .unwrap_or_default()
 }
 
 pub type ControlStatus = (
@@ -99,6 +156,7 @@ pub type ControlStatus = (
     Option<(String, f64)>,
     Option<&'static str>,
     Option<&'static str>,
+    Option<u64>,
 );
 
 pub fn control_status(
@@ -106,15 +164,20 @@ pub fn control_status(
     link: tauri::State<crate::link::Link>,
 ) -> ControlStatus {
     let rtt = link
-        .rtt
+        .metrics
         .lock()
         .unwrap()
+        .recent
         .as_ref()
         .filter(|(_, at, _)| at.elapsed().as_millis() < 1500)
         .map(|(key, _, ms)| (key.clone(), *ms));
-    let (busy, source) = {
+    let (busy, source, last) = {
         let gate = control.switch.lock().unwrap();
-        (gate.running, gate.last_request)
+        (
+            gate.running,
+            gate.last_request,
+            gate.history.as_ref().and_then(History::latest_ms),
+        )
     };
     (
         busy,
@@ -122,6 +185,7 @@ pub fn control_status(
         rtt,
         *control.wifi_state.lock().unwrap(),
         source,
+        last,
     )
 }
 #[tauri::command]
@@ -215,9 +279,31 @@ async fn session(
     .trim()
     .to_owned();
     monitor.select(Some(key.clone()))?;
-    let tx = crate::link::prepare(app, &key).await?;
+    let wireless = target.transport == Transport::Wireless;
+    let logging = control.switch.lock().unwrap().history.is_some();
+    let preparing = logging.then(Instant::now);
+    let tx = match crate::link::prepare(app, &key, logging).await {
+        Ok(tx) => tx,
+        Err(error) if error.is_empty() => return Err(error),
+        Err(error) => {
+            let Some(preparing) = preparing else {
+                return Err(error);
+            };
+            let reason = match error.as_str() {
+                "控制连接超时，请检查设备和网络" => "控制连接超时，请检查设备和网络",
+                "设备已断开或切换" => "设备已断开或切换",
+                _ => "输入通道建立失败",
+            };
+            let summary = SessionSummary::new(preparing.elapsed(), wireless, reason, None, None);
+            if !control.record(summary).await {
+                return Err("控制记录无法保存，本次仅在内存中保留".into());
+            }
+            return Err(error);
+        }
+    };
+    let started = logging.then(Instant::now);
     let cancel = control.cancel.clone();
-    let monitor = monitor.inner().clone();
+    let capture_monitor = monitor.inner().clone();
     let options = app
         .state::<Preferences>()
         .input_options(None)
@@ -229,7 +315,7 @@ async fn session(
     let (entered, entry) = tokio::sync::oneshot::channel();
     let (end, stop) = tokio::sync::oneshot::channel();
     let mut entered = Some(entered);
-    let power = if options.root_wifi && target.transport == Transport::Wireless {
+    let power = if options.root_wifi && wireless {
         let id = target.transport_id.unwrap();
         let handle = app.clone();
         Some(tauri::async_runtime::spawn(async move {
@@ -264,7 +350,17 @@ async fn session(
     let hint = crate::hotkeys::label(keys.device);
     let outbound = tx.clone();
     let (done, finished) = tokio::sync::oneshot::channel();
+    let capture_key = key.clone();
+    let recovering = app
+        .state::<crate::link::Link>()
+        .metrics
+        .lock()
+        .unwrap()
+        .recovering
+        .clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let monitor = capture_monitor;
+        let key = capture_key;
         if origin.is_some_and(|window| {
             window == 0 || window != unsafe { GetForegroundWindow() } as usize
         }) {
@@ -276,7 +372,7 @@ async fn session(
             || monitor.suspended()
             || !monitor.is_selected(&key)
         {
-            let _ = done.send(Ok(()));
+            let _ = done.send(Ok(CaptureEnd::Inactive));
             return;
         }
         let mut strip = match ControlStrip::open(&name, &hint) {
@@ -297,6 +393,7 @@ async fn session(
             (keys.device.mods, keys.device.vk),
             keys.android().map(|c| (c.mods, c.vk)),
             idle_limit,
+            &recovering,
             || {
                 if check.elapsed().as_millis() >= 100 {
                     active = monitor.is_selected(&key);
@@ -345,23 +442,57 @@ async fn session(
         // and let the transport release immediately while this HWND slides out.
         drop(attached);
         drop(entered);
+        drop(end);
         drop(tx);
         let _ = done.send(outcome);
         strip.slide_out();
     });
-    let result = finished.await;
+    let result = finished.await.unwrap_or(Err("输入线程已停止"));
+    let (failure, peak_ms, recovered, tablet_gaps) = {
+        let link = app.state::<crate::link::Link>();
+        let mut metrics = link.metrics.lock().unwrap();
+        (
+            metrics.failure,
+            metrics.peak_ms.take(),
+            metrics.recovered,
+            metrics.tablet_gaps,
+        )
+    };
+    let summary = started.map(|start| {
+        let reason = match result {
+            Ok(CaptureEnd::Shortcut) => "快捷键返回",
+            Ok(CaptureEnd::Idle) => "达到空闲时长",
+            Ok(CaptureEnd::FocusLost) => "控制窗口失去焦点",
+            _ if control.cancel.load(Ordering::Acquire) => "已停止控制",
+            _ if monitor.suspended() || !monitor.is_selected(&key) => "设备已断开或切换",
+            _ if tx.is_closed() => failure.unwrap_or("设备连接已断开"),
+            Err(message) => message,
+            Ok(CaptureEnd::Inactive) => "已停止控制",
+        };
+        let mut entry = SessionSummary::new(start.elapsed(), wireless, reason, failure, peak_ms);
+        entry.recovered = recovered;
+        entry.tablet_gaps = tablet_gaps;
+        entry
+    });
     // FIFO release follows all accepted reports, even on focus loss or queue saturation.
-    drop(end);
     let released = tx.send(Report::Release).await;
     if let Some(worker) = power {
         let _ = worker.await;
     }
-    if released.is_err() {
-        return Err("设备连接已断开".into());
+    if let Some(mut summary) = summary {
+        let wifi = match *control.wifi_state.lock().unwrap() {
+            Some("正在检查 Root 权限") => Some("未确认 Wi-Fi 省电状态"),
+            state => state,
+        };
+        summary.wifi = wifi.map(str::to_owned);
+        if !control.record(summary).await {
+            return Err("控制记录无法保存，本次仅在内存中保留".into());
+        }
     }
-    result
-        .map_err(|_| "输入线程已停止".to_string())?
-        .map_err(str::to_owned)
+    if released.is_err() {
+        return Err(failure.unwrap_or("设备连接已断开").into());
+    }
+    result.map(|_| ()).map_err(str::to_owned)
 }
 
 #[test]

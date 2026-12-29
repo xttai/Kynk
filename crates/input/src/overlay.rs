@@ -17,6 +17,19 @@ use windows_sys::{
 struct Content {
     name: String,
     hint: String,
+    recovering: bool,
+}
+
+pub(crate) fn set_recovering(hwnd: HWND, recovering: bool) {
+    CONTENT.with(|slot| {
+        if let Some(content) = slot.borrow_mut().as_mut() {
+            content.recovering = recovering;
+        }
+    });
+    // SAFETY: called on the capture thread while it owns the live strip.
+    unsafe {
+        InvalidateRect(hwnd, null(), 0);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -184,7 +197,11 @@ unsafe fn paint(hwnd: HWND, dc: HDC, content: &Content) {
             DeleteObject(font);
         };
         let ui = w!("Microsoft YaHei UI");
-        let Content { name, hint } = content;
+        let Content {
+            name,
+            hint,
+            recovering,
+        } = content;
         let width = strip_width(hint);
         shape(0, 0, width + 2, 70, 0, 0x252321);
         shape(14, 14, 54, 54, 18, 0x383032);
@@ -202,10 +219,11 @@ unsafe fn paint(hwnd: HWND, dc: HDC, content: &Content) {
         );
         text(name, 68, 10, 252, 35, 15, 600, 0xfafafa, false, ui);
         text(
-            if english() {
-                "Controlling Android"
-            } else {
-                "正在控制 Android"
+            match (*recovering, english()) {
+                (true, true) => "Input paused · Reconnecting…",
+                (true, false) => "输入已暂停，正在恢复连接…",
+                (false, true) => "Controlling Android",
+                (false, false) => "正在控制 Android",
             },
             68,
             34,
@@ -213,7 +231,7 @@ unsafe fn paint(hwnd: HWND, dc: HDC, content: &Content) {
             57,
             12,
             400,
-            0xbcb8b5,
+            if *recovering { 0x78aeff } else { 0xbcb8b5 },
             false,
             ui,
         );
@@ -306,6 +324,7 @@ pub fn create(origin: POINT, name: &str, hint: &str, preview: bool) -> Result<HW
             *v.borrow_mut() = Some(Content {
                 name: name.into(),
                 hint: hint.into(),
+                recovering: false,
             })
         });
         let corner = DWMWCP_ROUND;
